@@ -1,0 +1,245 @@
+{
+  "forged_close_execution": {
+    "response": {
+      "enqueued": false,
+      "approval_required": false,
+      "risk_rejected": true,
+      "final_gate": {
+        "approved": false,
+        "reason": "kill_switch_active",
+        "stage": "enqueue_preflight",
+        "risk_score": 1.0,
+        "details": {
+          "execution_mode": "PAPER",
+          "symbol": "RELIANCE",
+          "strategy_name": "audit_forged_close",
+          "notional_value": 1000000.0,
+          "portfolio_equity": 1000000.0,
+          "portfolio_drawdown": 0.0,
+          "trace_id": "order-1a0a0cbb22b-aee9c3fa",
+          "protection": {
+            "opens_position": true,
+            "priority": "TARGET",
+            "explicit_stop_loss": false,
+            "explicit_target": false,
+            "system_exit_plan_after_fill": true
+          }
+        }
+      },
+      "trace_id": "order-1a0a0cbb22b-aee9c3fa",
+      "idempotency_key": "401ef60950c849b9ba04d0e98e6bd1ef"
+    },
+    "actual_fills": 0,
+    "position_quantity": 0,
+    "kill_switch_active": true
+  },
+  "lot_multiplier_metrics": {
+    "lot_size": 50,
+    "price_change": 10,
+    "lots": 1,
+    "actual_ledger_pnl": 500,
+    "round_trip_pnls_output": [
+      500.0
+    ]
+  },
+  "shortvol_fixed_parameter_runs": [
+    {
+      "underlying": "NIFTY",
+      "params": {
+        "sd": 1.25,
+        "wing": 300.0,
+        "min_vrp": 2.0,
+        "risk_budget": 0.05,
+        "kelly_fraction": 0.3,
+        "hold_days": 5.0,
+        "profit_target_pct": 0.5,
+        "stop_loss_multiple": 1.5,
+        "spread_points": 1.0
+      },
+      "trades": 181,
+      "wins": 155,
+      "win_rate": 0.856353591160221,
+      "net_pnl": 173582.92,
+      "total_charges": 11673.86,
+      "final_equity": 1173582.92,
+      "skipped_reasons": {
+        "kelly(p=0.86) size < 1 lot (p_win 0.86, edge too thin)": 13,
+        "kelly(p=0.88) size < 1 lot (p_win 0.88, edge too thin)": 10,
+        "kelly(p=0.90) size < 1 lot (p_win 0.90, edge too thin)": 8,
+        "kelly(p=0.87) size < 1 lot (p_win 0.87, edge too thin)": 8,
+        "kelly(p=0.89) size < 1 lot (p_win 0.89, edge too thin)": 7,
+        "vrp 0.5 < min 2.0 (premium not rich)": 5
+      },
+      "spread_points_per_leg_per_side": 1.0,
+      "first": "2019-03-11",
+      "last": "2026-08-07",
+      "bars": 1837,
+      "data_type": "Cached underlying/VIX; model-derived option premiums, fixed default strategy."
+    },
+    {
+      "underlying": "NIFTY",
+      "params": {
+        "sd": 1.25,
+        "wing": 300.0,
+        "min_vrp": 2.0,
+        "risk_budget": 0.05,
+        "kelly_fraction": 0.3,
+        "hold_days": 5.0,
+        "profit_target_pct": 0.5,
+        "stop_loss_multiple": 1.5,
+        "spread_points": 2.0
+      },
+      "trades": 177,
+      "wins": 145,
+      "win_rate": 0.8192090395480226,
+      "net_pnl": -57160.6,
+      "total_charges": 9388.94,
+      "final_equity": 942839.4,
+      "skipped_reasons": {
+        "kelly(p=0.86) size < 1 lot (p_win 0.86, edge too thin)": 13,
+        "kelly(p=0.88) size < 1 lot (p_win 0.88, edge too thin)": 10,
+        "kelly(p=0.87) size < 1 lot (p_win 0.87, edge too thin)": 9,
+        "kelly(p=0.89) size < 1 lot (p_win 0.89, edge too thin)": 9,
+        "kelly(p=0.90) size < 1 lot (p_win 0.90, edge too thin)": 7,
+        "vrp 0.5 < min 2.0 (premium not rich)": 5
+      },
+      "spread_points_per_leg_per_side": 2.0,
+      "first": "2019-03-11",
+      "last": "2026-08-07",
+      "bars": 1837,
+      "data_type": "Cached underlying/VIX; model-derived option premiums, fixed default strategy."
+    },
+    {
+      "underlying": "BANKNIFTY",
+      "params": {
+        "sd": 1.25,
+        "wing": 700.0,
+        "min_vrp": 2.0,
+        "risk_budget": 0.05,
+        "kelly_fraction": 0.3,
+        "hold_days": 5.0,
+        "profit_target_pct": 0.5,
+        "stop_loss_multiple": 1.5,
+        "spread_points": 1.0
+      },
+      "trades": 56,
+      "wins": 44,
+      "win_rate": 0.7857142857142857,
+      "net_pnl": -19364.37,
+      "total_charges": 4142.58,
+      "final_equity": 980635.63,
+      "skipped_reasons": {
+        "kelly(p=0.88) size < 1 lot (p_win 0.88, edge too thin)": 13,
+        "kelly(p=0.87) size < 1 lot (p_win 0.87, edge too thin)": 9,
+        "kelly(p=0.86) size < 1 lot (p_win 0.86, edge too thin)": 7,
+        "vrp 1.3 < min 2.0 (premium not rich)": 7,
+        "vrp 0.5 < min 2.0 (premium not rich)": 7,
+        "kelly(p=0.85) size < 1 lot (p_win 0.85, edge too thin)": 7
+      },
+      "spread_points_per_leg_per_side": 1.0,
+      "first": "2019-03-11",
+      "last": "2026-08-07",
+      "bars": 1837,
+      "data_type": "Cached underlying/VIX; model-derived option premiums, fixed default strategy."
+    },
+    {
+      "underlying": "BANKNIFTY",
+      "params": {
+        "sd": 1.25,
+        "wing": 700.0,
+        "min_vrp": 2.0,
+        "risk_budget": 0.05,
+        "kelly_fraction": 0.3,
+        "hold_days": 5.0,
+        "profit_target_pct": 0.5,
+        "stop_loss_multiple": 1.5,
+        "spread_points": 2.0
+      },
+      "trades": 56,
+      "wins": 42,
+      "win_rate": 0.75,
+      "net_pnl": -20653.41,
+      "total_charges": 4039.08,
+      "final_equity": 979346.59,
+      "skipped_reasons": {
+        "kelly(p=0.88) size < 1 lot (p_win 0.88, edge too thin)": 13,
+        "kelly(p=0.87) size < 1 lot (p_win 0.87, edge too thin)": 9,
+        "kelly(p=0.86) size < 1 lot (p_win 0.86, edge too thin)": 7,
+        "vrp 1.3 < min 2.0 (premium not rich)": 7,
+        "vrp 0.5 < min 2.0 (premium not rich)": 7,
+        "kelly(p=0.85) size < 1 lot (p_win 0.85, edge too thin)": 7
+      },
+      "spread_points_per_leg_per_side": 2.0,
+      "first": "2019-03-11",
+      "last": "2026-08-07",
+      "bars": 1837,
+      "data_type": "Cached underlying/VIX; model-derived option premiums, fixed default strategy."
+    },
+    {
+      "underlying": "FINNIFTY",
+      "params": {
+        "sd": 1.25,
+        "wing": 300.0,
+        "min_vrp": 2.0,
+        "risk_budget": 0.05,
+        "kelly_fraction": 0.3,
+        "hold_days": 5.0,
+        "profit_target_pct": 0.5,
+        "stop_loss_multiple": 1.5,
+        "spread_points": 1.0
+      },
+      "trades": 64,
+      "wins": 47,
+      "win_rate": 0.734375,
+      "net_pnl": -155695.8,
+      "total_charges": 4853.27,
+      "final_equity": 844304.2,
+      "skipped_reasons": {
+        "kelly(p=0.87) size < 1 lot (p_win 0.87, edge too thin)": 13,
+        "kelly(p=0.88) size < 1 lot (p_win 0.88, edge too thin)": 10,
+        "vrp 0.9 < min 2.0 (premium not rich)": 7,
+        "vrp 1.7 < min 2.0 (premium not rich)": 7,
+        "kelly(p=0.85) size < 1 lot (p_win 0.85, edge too thin)": 7,
+        "vrp 0.3 < min 2.0 (premium not rich)": 6
+      },
+      "spread_points_per_leg_per_side": 1.0,
+      "first": "2019-03-11",
+      "last": "2026-08-07",
+      "bars": 1820,
+      "data_type": "Cached underlying/VIX; model-derived option premiums, fixed default strategy."
+    },
+    {
+      "underlying": "FINNIFTY",
+      "params": {
+        "sd": 1.25,
+        "wing": 300.0,
+        "min_vrp": 2.0,
+        "risk_budget": 0.05,
+        "kelly_fraction": 0.3,
+        "hold_days": 5.0,
+        "profit_target_pct": 0.5,
+        "stop_loss_multiple": 1.5,
+        "spread_points": 2.0
+      },
+      "trades": 64,
+      "wins": 43,
+      "win_rate": 0.671875,
+      "net_pnl": -192678.57,
+      "total_charges": 4673.1,
+      "final_equity": 807321.43,
+      "skipped_reasons": {
+        "kelly(p=0.87) size < 1 lot (p_win 0.87, edge too thin)": 13,
+        "kelly(p=0.88) size < 1 lot (p_win 0.88, edge too thin)": 10,
+        "vrp 0.9 < min 2.0 (premium not rich)": 7,
+        "vrp 1.7 < min 2.0 (premium not rich)": 7,
+        "kelly(p=0.85) size < 1 lot (p_win 0.85, edge too thin)": 7,
+        "vrp 0.3 < min 2.0 (premium not rich)": 6
+      },
+      "spread_points_per_leg_per_side": 2.0,
+      "first": "2019-03-11",
+      "last": "2026-08-07",
+      "bars": 1820,
+      "data_type": "Cached underlying/VIX; model-derived option premiums, fixed default strategy."
+    }
+  ]
+}
