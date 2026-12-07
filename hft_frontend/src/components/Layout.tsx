@@ -27,7 +27,7 @@ import {
   Users,
 } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
-import { getApiToken, promptForApiToken } from '../auth'
+import { logout } from '../auth'
 import { useStore } from '../store'
 import type { NavView } from '../store'
 import { execModeBadge } from './shared/Badge'
@@ -183,14 +183,14 @@ export function Layout({ children }: { children: ReactNode }) {
             </div>
           )}
           <button
-            onClick={promptForApiToken}
+            onClick={() => {
+              void logout().then(() => window.location.reload())
+            }}
             className="w-full flex items-center justify-between text-[10px] text-gray-500 hover:text-gray-300 transition-colors"
-            title="Set the control-plane API token (stored only in this browser)"
+            title="Sign out of the dashboard on this device"
           >
-            <span className="uppercase tracking-wider">API Token</span>
-            <span className={clsx('font-mono', getApiToken() ? 'text-brand-green' : 'text-brand-red')}>
-              {getApiToken() ? 'SET' : 'MISSING'}
-            </span>
+            <span className="uppercase tracking-wider">Session</span>
+            <span className="font-mono text-brand-green">SIGN OUT</span>
           </button>
         </div>
       </aside>

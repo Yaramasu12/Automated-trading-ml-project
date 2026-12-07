@@ -196,6 +196,17 @@ class Settings:
         os.getenv("API_CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173")
     ))
     api_auth_required: bool = field(default_factory=lambda: _bool_env("API_AUTH_REQUIRED", False))
+    # Dashboard session login (browser): a password is exchanged once for a
+    # long-lived, signed, HttpOnly session cookie so operators never paste the
+    # raw control-plane token into a browser. If unset, the API_AUTH_TOKEN
+    # doubles as the login password (so login works out of the box). The cookie
+    # is stateless (HMAC-signed, tied to the token) so it survives API restarts.
+    dashboard_password: str = field(default_factory=lambda: _env("DASHBOARD_PASSWORD", ""))
+    session_ttl_seconds: int = field(default_factory=lambda: _env_int("SESSION_TTL_SECONDS", 2_592_000))  # 30 days
+    session_cookie_name: str = field(default_factory=lambda: _env("SESSION_COOKIE_NAME", "trading_session"))
+    # Set true only when the dashboard is served over HTTPS; on plain-http LAN
+    # access the browser would silently drop a Secure cookie.
+    session_cookie_secure: bool = field(default_factory=lambda: _bool_env("SESSION_COOKIE_SECURE", False))
     auto_start_agent: bool = field(default_factory=lambda: _bool_env("AUTO_START_AGENT", False))
     auto_start_live_feed: bool = field(default_factory=lambda: _bool_env("AUTO_START_LIVE_FEED", False))
     auto_load_instrument_cache: bool = field(default_factory=lambda: _bool_env("AUTO_LOAD_INSTRUMENT_CACHE", True))

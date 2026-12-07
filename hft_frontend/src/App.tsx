@@ -1,5 +1,6 @@
 import { useStore } from './store'
 import { Layout } from './components/Layout'
+import { LoginGate } from './components/LoginGate'
 import { CommandCenter } from './views/CommandCenter'
 import { Research } from './views/Research'
 import { Dashboard } from './views/Dashboard'
@@ -51,14 +52,16 @@ export function App() {
   }
 
   return (
-    <Layout>
-      {error && (
-        <div className="mb-4 flex items-center justify-between bg-brand-red/10 border border-brand-red/30 rounded-lg px-4 py-3 text-sm text-brand-red">
-          <span>{error}</span>
-          <button onClick={() => setError(null)} className="ml-4 text-brand-red/60 hover:text-brand-red">✕</button>
-        </div>
-      )}
-      {renderView()}
-    </Layout>
+    <LoginGate>
+      <Layout>
+        {error && (
+          <div className="mb-4 flex items-center justify-between bg-brand-red/10 border border-brand-red/30 rounded-lg px-4 py-3 text-sm text-brand-red">
+            <span>{error}</span>
+            <button onClick={() => setError(null)} className="ml-4 text-brand-red/60 hover:text-brand-red">✕</button>
+          </div>
+        )}
+        {renderView()}
+      </Layout>
+    </LoginGate>
   )
 }

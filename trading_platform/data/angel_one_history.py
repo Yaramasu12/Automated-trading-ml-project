@@ -125,7 +125,9 @@ class AngelOneHistoricalDataProvider:
             raise RuntimeError("smartapi-python and pyotp are required for Angel One historical data") from exc
 
         smart_api = SmartConnect(self.settings.angel_one_api_key)
-        totp = pyotp.TOTP(self.settings.angel_one_totp_secret).now()
+        # Serialized, distinct-window TOTP so concurrent logins never replay the
+        # same code (which Angel rejects as AB1050). See auth_health.unique_totp.
+        totp = auth_health.unique_totp(self.settings.angel_one_totp_secret)
         session = smart_api.generateSession(
             self.settings.angel_one_client_code,
             self.settings.angel_one_pin,

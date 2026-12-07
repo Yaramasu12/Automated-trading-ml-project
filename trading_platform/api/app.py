@@ -7,7 +7,16 @@ import logging
 from contextlib import asynccontextmanager
 from datetime import date, datetime, timezone
 
-from trading_platform.api.auth import _auth_disabled, require_auth, verify_token
+from trading_platform.api.auth import (
+    _auth_disabled,
+    check_login_password,
+    is_authenticated,
+    issue_session,
+    login_secret,
+    require_auth,
+    verify_session,
+    verify_token,
+)
 from trading_platform.api.runtime import TradingRuntime
 from trading_platform.api.schemas import (
     AccountStatusResponse,
@@ -39,7 +48,7 @@ from trading_platform.config import load_settings
 from trading_platform.logging_safety import note_swallowed
 
 try:
-    from fastapi import Depends, FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+    from fastapi import Depends, FastAPI, HTTPException, Request, Response, WebSocket, WebSocketDisconnect
     from fastapi.middleware.cors import CORSMiddleware
 except ImportError as exc:  # pragma: no cover - exercised only without optional API deps
     raise RuntimeError("Install API dependencies with: pip install -r requirements.txt") from exc
@@ -128,6 +137,53 @@ def health():
 @app.get("/state", response_model=StateResponse)
 def state():
     return runtime.state_payload()
+
+
+# --- Browser session login (public: these gate access, so cannot require it) ---
+@app.get("/auth/session")
+def auth_session(request: Request):
+    """Lets the dashboard decide whether to show a login screen. Reports only
+    booleans — never the token or password."""
+    if _auth_disabled(_settings):
+        return {"authenticated": True, "auth_required": False, "login_configured": False}
+    authorization = request.headers.get("authorization")
+    session_cookie = request.cookies.get(_settings.session_cookie_name)
+    return {
+        "authenticated": is_authenticated(authorization, session_cookie),
+        "auth_required": True,
+        "login_configured": bool(login_secret(_settings)),
+    }
+
+
+@app.post("/auth/login")
+def auth_login(payload: dict, response: Response):
+    """Exchange a password for a signed, HttpOnly session cookie. The raw
+    control-plane token is never returned to the browser."""
+    if _auth_disabled(_settings):
+        return {"ok": True, "auth_required": False}
+    if not login_secret(_settings):
+        raise HTTPException(
+            status_code=503,
+            detail="No login secret configured (set DASHBOARD_PASSWORD or API_AUTH_TOKEN).",
+        )
+    if not check_login_password((payload or {}).get("password")):
+        raise HTTPException(status_code=401, detail="Invalid password.")
+    response.set_cookie(
+        key=_settings.session_cookie_name,
+        value=issue_session(),
+        max_age=_settings.session_ttl_seconds,
+        httponly=True,
+        samesite="lax",
+        secure=_settings.session_cookie_secure,
+        path="/",
+    )
+    return {"ok": True, "ttl_seconds": _settings.session_ttl_seconds}
+
+
+@app.post("/auth/logout")
+def auth_logout(response: Response):
+    response.delete_cookie(key=_settings.session_cookie_name, path="/")
+    return {"ok": True}
 
 
 @app.post("/live/arm", dependencies=[_AuthDep])
@@ -1048,7 +1104,10 @@ async def ws_dashboard(websocket: WebSocket):
     # until the connection is authenticated.
     await websocket.accept()
     query_token = websocket.query_params.get("token")
-    authed = verify_token(query_token)
+    # Browsers send the signed session cookie automatically on same-origin WS;
+    # scripts may still pass ?token=. Either authenticates the connection.
+    session_cookie = websocket.cookies.get(_settings.session_cookie_name)
+    authed = verify_token(query_token) or verify_session(session_cookie)
     _last_snapshot_hash: str = ""
     _push_interval = 5.0  # push at most every 5 seconds to reduce serialization load
     # Heartbeat: resend at least this often even when content is unchanged, so the

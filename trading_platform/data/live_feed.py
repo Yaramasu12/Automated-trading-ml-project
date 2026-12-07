@@ -588,6 +588,12 @@ class LiveTickFeed:
     # beforehand. A connection that stays up and ticking this long before it
     # drops is a fresh, isolated failure and earns a clean retry budget.
     _RETRY_RESET_AFTER_SECONDS = 180
+    # A single transient login rejection (e.g. a TOTP-window replay around a
+    # restart) must not kill the feed for the whole session; retry the initial
+    # login a few times. unique_totp spaces each attempt onto a fresh TOTP
+    # window, and a genuinely bad credential still trips the shared auth breaker
+    # (surfaced here as a None result), so this does not mask a real outage.
+    _INITIAL_LOGIN_ATTEMPTS = 3
 
     def _login(self) -> tuple[dict, str] | None:
         """One Angel One login, returning (session, feed_token) or None on failure.
@@ -607,7 +613,9 @@ class LiveTickFeed:
             import pyotp
 
             connect = SmartConnect(api_key=self._settings.angel_one_api_key)
-            totp = pyotp.TOTP(self._settings.angel_one_totp_secret).now()
+            # Serialized, distinct-window TOTP so concurrent logins never replay
+            # the same code (Angel rejects reuse as AB1050). See unique_totp.
+            totp = auth_health.unique_totp(self._settings.angel_one_totp_secret)
             session = connect.generateSession(
                 self._settings.angel_one_client_code,
                 self._settings.angel_one_pin,
@@ -692,7 +700,14 @@ class LiveTickFeed:
         else:
             self._smart_ws_cls = RawAngelOneWebSocket
 
-        logged_in = self._login()
+        logged_in = None
+        for _attempt in range(self._INITIAL_LOGIN_ATTEMPTS):
+            logged_in = self._login()
+            if logged_in is not None:
+                break
+            if not self._running:
+                return
+            time.sleep(1)  # unique_totp also spaces retries onto a fresh window
         if logged_in is None:
             self._running = False
             return

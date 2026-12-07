@@ -288,3 +288,44 @@ record_failure = _AUTH.record_failure
 is_healthy = _AUTH.is_healthy
 snapshot = _AUTH.snapshot
 reset = _AUTH.reset
+
+
+# --- TOTP replay guard ------------------------------------------------------
+# WHY (2026-12-06 incident): the three login paths (broker, live feed,
+# historical) each generate their own TOTP from the same secret. At startup
+# they log in almost simultaneously, so they produce the SAME 6-digit code in
+# the same 30s window. Angel One rejects a reused code as AB1050 ("Invalid totp
+# and client combination") — the identical message a genuinely stale secret
+# gives — so the self-inflicted collision tripped the breaker above and caused a
+# total-trading halt with VALID credentials. We serialize login-code generation
+# process-wide and hand each caller a code from a DISTINCT TOTP window, waiting
+# for the next window when the current one was already used. A truly stale
+# secret still fails in every window, so the breaker's blackout protection (the
+# whole reason this module exists) is fully preserved.
+_TOTP_PERIOD_SECONDS = 30
+_LOGIN_CODE_LOCK = threading.Lock()
+_last_totp_window = -1
+
+
+def unique_totp(secret: str) -> str:
+    """Return a current TOTP for ``secret`` that is guaranteed not to collide
+    with another login in this process. Serialized + distinct-window per call;
+    may block up to one TOTP period when logins are concurrent."""
+    import pyotp  # local import: keep auth_health importable without pyotp
+
+    totp = pyotp.TOTP((secret or "").strip())
+    global _last_totp_window
+    with _LOGIN_CODE_LOCK:
+        window = int(time.time() // _TOTP_PERIOD_SECONDS)
+        if window <= _last_totp_window:
+            # Current window's code was already consumed by a prior login; wait
+            # for the next window so Angel One sees a fresh, non-replayed code.
+            target = (_last_totp_window + 1) * _TOTP_PERIOD_SECONDS
+            while True:
+                remaining = target - time.time()
+                if remaining <= 0:
+                    break
+                time.sleep(min(remaining, 1.0))
+            window = int(time.time() // _TOTP_PERIOD_SECONDS)
+        _last_totp_window = window
+        return totp.now()

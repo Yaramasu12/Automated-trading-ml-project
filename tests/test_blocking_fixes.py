@@ -86,6 +86,16 @@ class AuthGateTests(unittest.TestCase):
             api_auth_required=required,
         )
 
+    @staticmethod
+    def _req(authorization: str | None = None, cookies: dict | None = None):
+        """Minimal stand-in for a Starlette Request: require_auth only reads
+        ``.headers.get('authorization')`` and ``.cookies.get(name)``."""
+        class _R:
+            def __init__(self):
+                self.headers = {} if authorization is None else {"authorization": authorization}
+                self.cookies = cookies or {}
+        return _R()
+
     def test_verify_token_rejects_missing(self):
         self.auth.set_settings_for_tests(self._settings_with_token("super-secret"))
         try:
@@ -125,7 +135,7 @@ class AuthGateTests(unittest.TestCase):
         self.auth.set_settings_for_tests(self._settings_with_token("super-secret"))
         try:
             with self.assertRaises(HTTPException) as cm:
-                self.auth.require_auth(None)
+                self.auth.require_auth(self._req(None))
             self.assertEqual(cm.exception.status_code, 401)
         finally:
             self.auth.set_settings_for_tests(None)
@@ -136,7 +146,7 @@ class AuthGateTests(unittest.TestCase):
         self.auth.set_settings_for_tests(self._settings_with_token("super-secret"))
         try:
             with self.assertRaises(HTTPException):
-                self.auth.require_auth("Bearer not-the-token")
+                self.auth.require_auth(self._req("Bearer not-the-token"))
         finally:
             self.auth.set_settings_for_tests(None)
 
@@ -144,7 +154,15 @@ class AuthGateTests(unittest.TestCase):
         self.auth.set_settings_for_tests(self._settings_with_token("super-secret"))
         try:
             # Returns None on success.
-            self.assertIsNone(self.auth.require_auth("Bearer super-secret"))
+            self.assertIsNone(self.auth.require_auth(self._req("Bearer super-secret")))
+            # A valid signed session cookie also authenticates (browser path).
+            cookie = self.auth.issue_session()
+            self.assertIsNone(
+                self.auth.require_auth(self._req(None, cookies={"trading_session": cookie}))
+            )
+            # A tampered/garbage cookie does not.
+            with self.assertRaises(Exception):
+                self.auth.require_auth(self._req(None, cookies={"trading_session": "bad.sig"}))
         finally:
             self.auth.set_settings_for_tests(None)
 
@@ -224,6 +242,30 @@ class AuthIntegrationTests(unittest.TestCase):
         )
         self.assertEqual(r.status_code, 200)
 
+    def test_login_flow_issues_session_cookie(self):
+        """Browser path: POST /auth/login with the password sets a signed
+        session cookie that then authenticates protected routes with NO
+        Authorization header; logout clears it. Uses an isolated client so the
+        cookie does not leak into the other auth tests' shared client."""
+        from fastapi.testclient import TestClient
+        from trading_platform.api.app import app
+
+        client = TestClient(app)
+        # Unauthenticated first.
+        self.assertFalse(client.get("/auth/session").json()["authenticated"])
+        self.assertEqual(client.get("/risk/rejections").status_code, 401)
+        # Wrong password rejected.
+        self.assertEqual(client.post("/auth/login", json={"password": "nope"}).status_code, 401)
+        # Correct password (API token doubles as the login secret) → cookie set.
+        self.assertEqual(client.post("/auth/login", json={"password": "test-token-xyz"}).status_code, 200)
+        self.assertTrue(client.get("/auth/session").json()["authenticated"])
+        # Protected route now passes via the cookie alone (no bearer header).
+        self.assertEqual(client.get("/risk/rejections").status_code, 200)
+        # Logout clears the session.
+        self.assertEqual(client.post("/auth/logout").status_code, 200)
+        client.cookies.clear()
+        self.assertEqual(client.get("/risk/rejections").status_code, 401)
+
     def test_every_mutating_route_requires_auth(self):
         """Regression guard (SEC-1): every state-changing route (POST/PUT/PATCH/
         DELETE) must carry the require_auth dependency. A new mutating endpoint
@@ -235,9 +277,12 @@ class AuthIntegrationTests(unittest.TestCase):
         from trading_platform.api.app import app
         from trading_platform.api.auth import require_auth
 
-        # Empty today: every mutating endpoint is authenticated. Add a path here
-        # only alongside a comment justifying why it is safe to expose unauthed.
-        public_mutating: set[str] = set()
+        # Add a path here only alongside a comment justifying why it is safe to
+        # expose unauthed. These GATE access, so they cannot themselves require it:
+        #   /auth/login  — exchanges a password for a signed session cookie; the
+        #                  password check IS the auth, so the route must be public.
+        #   /auth/logout — only clears the caller's own cookie; harmless unauthed.
+        public_mutating: set[str] = {"/auth/login", "/auth/logout"}
 
         def _has_auth(route: APIRoute) -> bool:
             stack = [route.dependant]

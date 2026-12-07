@@ -7,8 +7,12 @@ open, recover on success, fire the operator alert exactly once, and expose a
 """
 from __future__ import annotations
 
+import threading
+import time
 import unittest
 from unittest import mock
+
+import pyotp
 
 from trading_platform.broker import auth_health
 from trading_platform.broker.auth_health import BrokerAuthCircuitOpen
@@ -114,6 +118,53 @@ class CircuitBreakerTests(unittest.TestCase):
             for _ in range(10):
                 auth_health.record_failure("AB1050 invalid totp")
             auth_health.before_login_attempt()  # disabled → never raises
+
+
+class TotpReplayGuardTests(unittest.TestCase):
+    """unique_totp must hand every (possibly concurrent) login a code from a
+    DISTINCT TOTP window so Angel never sees a replayed code (false AB1050).
+    Regression for the 2026-12-06 startup-storm total-trading halt."""
+
+    def setUp(self):
+        auth_health.reset()
+        # Shrink the window so the guard's inter-login wait is sub-second here.
+        self._period = auth_health._TOTP_PERIOD_SECONDS
+        auth_health._TOTP_PERIOD_SECONDS = 1
+        auth_health._last_totp_window = -1
+
+    def tearDown(self):
+        auth_health._TOTP_PERIOD_SECONDS = self._period
+        auth_health._last_totp_window = -1
+
+    def test_returns_a_valid_code(self):
+        secret = pyotp.random_base32()
+        code = auth_health.unique_totp(secret)
+        self.assertTrue(code.isdigit() and len(code) == 6)
+
+    def test_consecutive_logins_reserve_strictly_increasing_windows(self):
+        secret = pyotp.random_base32()
+        seen = []
+        for _ in range(4):
+            auth_health.unique_totp(secret)
+            seen.append(auth_health._last_totp_window)
+        self.assertEqual(len(set(seen)), len(seen), "windows must all be distinct")
+        self.assertEqual(seen, sorted(seen), "windows must be monotonically increasing")
+
+    def test_concurrent_logins_are_serialized_into_distinct_windows(self):
+        secret = pyotp.random_base32()
+        auth_health._last_totp_window = -1
+        first_floor = int(time.time() // auth_health._TOTP_PERIOD_SECONDS)
+        threads = [
+            threading.Thread(target=auth_health.unique_totp, args=(secret,))
+            for _ in range(4)
+        ]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(timeout=15)
+        # 4 serialized reservations → the window advanced by at least 3 beyond
+        # the first, which is only possible if no two shared a window.
+        self.assertGreaterEqual(auth_health._last_totp_window, first_floor + 3)
 
 
 if __name__ == "__main__":

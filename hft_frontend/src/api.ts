@@ -20,17 +20,24 @@ import type {
   WalkForwardResult,
 } from './types'
 
-import { getApiToken } from './auth'
+import { getApiToken, markUnauthenticated } from './auth'
 
 const BASE = import.meta.env.VITE_API_URL ?? '/api'
 
 async function req<T>(path: string, init?: RequestInit): Promise<T> {
   const headers: Record<string, string> = { 'Content-Type': 'application/json' }
-  // Token read per-request from localStorage (audit fix H4) — never from a
-  // VITE_ env var, which would be inlined into the shipped bundle.
+  // Primary auth is the signed session cookie, sent automatically by
+  // credentials:'include'. A legacy bearer token in localStorage is still
+  // honoured when present (API scripts / pre-session setups).
   const token = getApiToken()
   if (token) headers['Authorization'] = `Bearer ${token}`
-  const res = await fetch(`${BASE}${path}`, { headers, ...init })
+  const res = await fetch(`${BASE}${path}`, { credentials: 'include', headers, ...init })
+  if (res.status === 401) {
+    // Session missing/expired — flip the app to the login screen instead of
+    // letting every panel surface an opaque "HTTP 401".
+    markUnauthenticated()
+    throw new Error('Not signed in')
+  }
   if (!res.ok) {
     const text = await res.text()
     throw new Error(text || `HTTP ${res.status}`)
