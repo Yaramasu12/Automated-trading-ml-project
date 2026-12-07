@@ -1,0 +1,24 @@
+# Operational override (2026-11-27).
+#
+# (1) DIRECTIONAL PAPER TRADING ENABLED at user request, to observe the full
+#     end-to-end flow for stocks + futures (not just index-option short-vol).
+#     AGENT_DIRECTIONAL_ENABLED=true un-suppresses directional candidates so they
+#     are enqueued -> gated -> filled as PAPER orders, and (via runtime.py:206,
+#     block_futures_opening = not directional_on) also unblocks futures opening.
+#     NOTE: directional momentum has NO proven edge in backtests (~coin-flip);
+#     this is for watching the pipeline work, not a validated strategy. PAPER only.
+#
+# (2) SCAN UNIVERSE bounded to indices + ~12 liquid large-caps (NOT the full
+#     ~200-symbol universe) so directional scanning produces real stock/futures
+#     flow without re-triggering the Angel ~3 req/s rate-limiting fixed earlier.
+#     To widen to the full universe later: set AGENT_SCAN_UNDERLYINGS= (empty).
+#
+# Risk engine still gates every candidate (position %, futures margin %, etc.),
+# so oversized index-futures lots may still be risk-rejected — that rejection is
+# part of the flow to observe. Fully reversible: restore the prior 4-index value
+# and AGENT_DIRECTIONAL_ENABLED=false, then `docker compose up -d trading-api`.
+services:
+  trading-api:
+    environment:
+      - AGENT_DIRECTIONAL_ENABLED=true
+      - AGENT_SCAN_UNDERLYINGS=NIFTY,BANKNIFTY,FINNIFTY,SENSEX,RELIANCE,TCS,INFY,HDFCBANK,ICICIBANK,SBIN,KOTAKBANK,AXISBANK,MARUTI,SUNPHARMA,BHARTIARTL,BAJFINANCE
