@@ -157,6 +157,14 @@ services:
       # explicitly opt into the no-auth bypass.
       - API_AUTH_TOKEN=${API_AUTH_TOKEN:-}
       - API_AUTH_REQUIRED=${API_AUTH_REQUIRED:-true}
+      # Dashboard login: the browser exchanges this password for a signed,
+      # HttpOnly session cookie (the raw API_AUTH_TOKEN never reaches the
+      # browser). If empty, API_AUTH_TOKEN doubles as the login password. Must
+      # be listed here explicitly — .env alone does nothing (same gap as above).
+      # Set SESSION_COOKIE_SECURE=true only behind HTTPS.
+      - DASHBOARD_PASSWORD=${DASHBOARD_PASSWORD:-}
+      - SESSION_COOKIE_SECURE=${SESSION_COOKIE_SECURE:-false}
+      - SESSION_TTL_SECONDS=${SESSION_TTL_SECONDS:-2592000}
       - API_CORS_ORIGINS=${API_CORS_ORIGINS:-http://localhost:5173,http://127.0.0.1:5173}
       - AUTO_START_AGENT=${AUTO_START_AGENT:-false}
       - AUTO_START_LIVE_FEED=${AUTO_START_LIVE_FEED:-false}
