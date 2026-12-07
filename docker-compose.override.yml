@@ -13,6 +13,24 @@
 #     flow without re-triggering the Angel ~3 req/s rate-limiting fixed earlier.
 #     To widen to the full universe later: set AGENT_SCAN_UNDERLYINGS= (empty).
 #
+# (3) DIRECTIONAL EDGE-GATE RELAXATION (2026-12-07). Enabling (1) alone was NOT
+#     enough: directional candidates were still halted upstream at the neural
+#     uncertainty veto. The deployed return_forecaster (gbm_direction_v1) barely
+#     passed validation (OOS AUC 0.5215 vs 0.52 bar) — it is ~coin-flip, so it
+#     reports ~max uncertainty (~0.97) on almost every symbol, which the 0.82 veto
+#     blocked on EVERY cycle. profit_guard's EV/Kelly/Sharpe gates would then block
+#     the same near-zero-edge candidates behind it. These advisory EDGE gates are
+#     relaxed here so the directional PAPER experiment can actually enqueue -> fill
+#     and exercise the full plumbing. This is NOT a claim of edge — it is the
+#     opposite, made explicit. The REAL risk controls are UNCHANGED and still gate
+#     every candidate: RiskEngine (position %, futures margin %, symbol/correlated
+#     exposure, max orders/day), max-drawdown & daily-loss circuit breakers, kill
+#     switch, naked-option block, and the fresh-quote guard. LIVE remains fully
+#     triple-gated and untouched (this is PAPER only). short_vol uses its own
+#     executor and is NOT affected by these orchestrator thresholds.
+#     Baselines (docker-compose.yml): NEURAL_UNCERTAINTY_VETO=0.82,
+#     PROFIT_GUARD_EV_MIN=0.0003, KELLY_MIN=0.005, SHARPE_MIN=0.04, FUSION=0.42.
+#
 # Risk engine still gates every candidate (position %, futures margin %, etc.),
 # so oversized index-futures lots may still be risk-rejected — that rejection is
 # part of the flow to observe. Fully reversible: restore the prior 4-index value
@@ -22,3 +40,25 @@ services:
     environment:
       - AGENT_DIRECTIONAL_ENABLED=true
       - AGENT_SCAN_UNDERLYINGS=NIFTY,BANKNIFTY,FINNIFTY,SENSEX,RELIANCE,TCS,INFY,HDFCBANK,ICICIBANK,SBIN,KOTAKBANK,AXISBANK,MARUTI,SUNPHARMA,BHARTIARTL,BAJFINANCE
+      # --- directional-paper edge-gate relaxation (see note 3 above); PAPER only ---
+      # Lift the advisory neural uncertainty veto (coin-flip model always ~0.97).
+      - NEURAL_UNCERTAINTY_VETO=1.0
+      # Relax profit_guard's advisory edge gates. MEASURED on 2026-12-07 via
+      # /orchestrator/preview: a directional candidate (RELIANCE) comes out at
+      # EV=-0.0016, Kelly=0, Sharpe=0 — i.e. slightly NEGATIVE expectancy, which
+      # is the honest truth about directional momentum here (no edge). EV floor
+      # set to -1% so the paper experiment can enqueue these while still blocking
+      # anything materially worse. This permits negative-EV PAPER trades on
+      # purpose, to observe the pipeline — it is NOT a validated strategy.
+      - PROFIT_GUARD_EV_MIN=-0.01
+      - PROFIT_GUARD_KELLY_MIN=0.0
+      - PROFIT_GUARD_SHARPE_MIN=0.0
+      # Consensus-fusion proceed threshold lowered so a weak-but-directional
+      # fusion score isn't a second wall behind profit_guard.
+      - FUSION_PROCEED_THRESHOLD=0.30
+      # --- council speed fix (degradation): the 27B qwen3.8 model blew the 120s
+      # assemble timeout on most underlyings -> stub HOLD. nemotron-3-nano returns
+      # clean JSON votes in ~9s (measured). Council is advisory; speed > size here.
+      - LOCAL_LLM_PRIMARY_MODEL=nvidia/nemotron-3-nano
+      - LOCAL_LLM_SECONDARY_MODEL=nvidia/nemotron-3-nano
+      - LOCAL_LLM_COORDINATOR_MODEL=nvidia/nemotron-3-nano
