@@ -138,6 +138,7 @@ class AgentState:
     chain_snapshot_done: bool = False
     chain_snapshot_date: date | None = None
     shortvol_entry_date: date | None = None
+    canary_date: date | None = None
     started_at: str | None = None
     activity_log: list[dict] = field(default_factory=list)
     last_shortvol_entry: dict | None = None
@@ -338,6 +339,7 @@ class TradingAgent:
         if equity_open:
             await self._maybe_enter_short_vol(now)
             await self._maybe_exit_short_vol(now)
+            await self._maybe_fire_options_canary(now)
 
         # Main trading cycle — orchestrated (profit-first) path
         await self._orchestrated_scan_and_execute(active_underlyings)
@@ -400,6 +402,36 @@ class TradingAgent:
         self._publish("agent.short_vol_auto_entry", {
             "ts": now_ist().isoformat(), "result": result,
         })
+
+    async def _maybe_fire_options_canary(self, now: datetime) -> None:
+        """Once-a-day options-pipeline heartbeat (OPTIONS_CANARY_ENABLED). Places
+        one small, defined-risk index-option structure so the full options path
+        (chain -> multi-leg -> OMS -> fill -> exit -> dashboard) is proven live
+        every trading day. Isolated from the ML learning loop and from short_vol's
+        stats (see runtime.place_options_canary + _on_fill). Not a strategy."""
+        import os as _os
+        if _os.getenv("OPTIONS_CANARY_ENABLED", "false").strip().lower() not in {"1", "true", "yes", "on"}:
+            return
+        if self._state.canary_date == now.date():
+            return
+        try:
+            result = await self._runtime.place_options_canary()
+        except Exception as exc:
+            logger.warning("options-canary error: %s", exc)
+            return
+        # Only mark done once it actually submitted, so a transient
+        # chain-unavailable early in the session can still fire later today.
+        if result.get("submitted"):
+            self._state.canary_date = now.date()
+            self._log_activity(
+                f"OPTIONS CANARY: {result.get('structure')} {result.get('underlying')} "
+                f"submitted ({result.get('lots')} lot) — plumbing heartbeat"
+            )
+        else:
+            self._log_activity(
+                f"OPTIONS CANARY: not placed this cycle — {result.get('reason', 'unknown')}",
+                level="error",
+            )
 
     async def _maybe_exit_short_vol(self, now: datetime) -> None:
         """Active profit-target/stop-loss exit for open short-vol structures,

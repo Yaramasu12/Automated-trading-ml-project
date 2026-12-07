@@ -1212,37 +1212,47 @@ class TradingRuntime:
         neural_dir_prob = float(
             intent.signal.metadata.get("neural_direction_probability", 0.5)
         )
-        self._entry_fill_context[symbol] = {
-            "strategy": strategy_name,
-            "regime": entry_regime,
-            "entry_price": fill_price,
-            "side": side,
-            "trace_id": trace_id,
-            "neural_direction_probability": neural_dir_prob,
-            "crew_consensus": float(intent.signal.metadata.get("crew_consensus", 0.5)),
-            "underlying": intent.signal.metadata.get("underlying", symbol),
-        }
+        # The options canary (plumbing heartbeat — see place_options_canary) is
+        # deliberately isolated from the ML learning loop. By NOT recording an
+        # entry context here, its exit fill finds ctx=None above and skips the
+        # meta-labeler / champion-challenger / reflection updates, and
+        # OutcomeFactory never labels it. It still persists, marks-to-market and
+        # gets an ExitPlan like any other order, so the full execution path is
+        # still exercised — it just never teaches the models anything.
+        if strategy_name.startswith("options_canary"):
+            logger.info("_on_fill: options_canary entry %s — excluded from ML learning loop", symbol)
+        else:
+            self._entry_fill_context[symbol] = {
+                "strategy": strategy_name,
+                "regime": entry_regime,
+                "entry_price": fill_price,
+                "side": side,
+                "trace_id": trace_id,
+                "neural_direction_probability": neural_dir_prob,
+                "crew_consensus": float(intent.signal.metadata.get("crew_consensus", 0.5)),
+                "underlying": intent.signal.metadata.get("underlying", symbol),
+            }
 
-        # ── Gap 1: register entry in OutcomeFactory for later label computation ──
-        try:
-            predicted_return = float(intent.signal.metadata.get(
-                "predicted_return", intent.signal.confidence * 0.03
-            ))
-            self._outcome_factory.record_entry(
-                symbol=symbol,
-                side=side,
-                entry_price=fill_price,
-                predicted_return=predicted_return,
-                expected_slippage_pct=float(slippage_payload.get("expected_slippage_pct", 0.001)),
-                trace_id=trace_id,
-                metadata={
-                    "strategy": strategy_name,
-                    "regime": entry_regime,
-                    "neural_direction_probability": neural_dir_prob,
-                },
-            )
-        except Exception as _of_err:
-            logger.debug("_on_fill: outcome_factory.record_entry error: %s", _of_err)
+            # ── Gap 1: register entry in OutcomeFactory for later label computation ──
+            try:
+                predicted_return = float(intent.signal.metadata.get(
+                    "predicted_return", intent.signal.confidence * 0.03
+                ))
+                self._outcome_factory.record_entry(
+                    symbol=symbol,
+                    side=side,
+                    entry_price=fill_price,
+                    predicted_return=predicted_return,
+                    expected_slippage_pct=float(slippage_payload.get("expected_slippage_pct", 0.001)),
+                    trace_id=trace_id,
+                    metadata={
+                        "strategy": strategy_name,
+                        "regime": entry_regime,
+                        "neural_direction_probability": neural_dir_prob,
+                    },
+                )
+            except Exception as _of_err:
+                logger.debug("_on_fill: outcome_factory.record_entry error: %s", _of_err)
 
         # Gap 3: publish ORDER_EVENT entry fill to typed bus
         try:
@@ -2313,6 +2323,63 @@ class TradingRuntime:
             "control",
         )
         return {"rejected": True, "request": request.to_dict()}
+
+    async def place_options_canary(self, underlying: str | None = None) -> dict:
+        """Options-pipeline heartbeat (OPTIONS_CANARY). Places ONE small,
+        defined-risk index-option multi-leg order to prove the whole options path
+        works end-to-end: chain -> multi-leg build -> OMS -> fill -> ExitPlan ->
+        dashboard. Prefers a long straddle (BUY call + BUY put at ATM: max loss =
+        premium paid, NO short leg, no tail risk) and falls back to a condor only
+        if the straddle can't build in the current regime. Fills are labelled
+        'options_canary', which _on_fill excludes from the ML learning loop and
+        which is a different strategy key from 'short_vol_*', so this never
+        pollutes the validated short_vol stats. It is NOT a strategy and NOT edge
+        — a deliberate plumbing test. PAPER only: refused in any other mode."""
+        import asyncio
+        import os as _os
+        if self.execution_mode != ExecutionMode.PAPER:
+            return {"submitted": False,
+                    "reason": f"options canary is PAPER-only; refused in {self.execution_mode.value} mode"}
+        ex = getattr(self, "short_vol_executor", None)
+        if ex is None:
+            return {"submitted": False, "reason": "short_vol_executor unavailable"}
+        underlying = (underlying or _os.getenv("OPTIONS_CANARY_UNDERLYING", "NIFTY")).upper()
+        lots = max(1, int(_os.getenv("OPTIONS_CANARY_LOTS", "1")))
+        plan = None
+        plan_structure = ""
+        for structure in ("long_straddle", "condor"):
+            try:
+                built = await asyncio.to_thread(ex.build, underlying, None, structure)
+            except Exception as exc:
+                return {"submitted": False, "reason": f"build error ({structure}): {exc}"}
+            if built.get("legs"):
+                plan, plan_structure = built, structure
+                break
+        if plan is None:
+            return {"submitted": False,
+                    "reason": "no defined-risk option structure buildable right now "
+                              "(option chain unavailable or market closed)"}
+        built_lots = max(1, int(plan.get("lots", 1) or 1))
+        exp = plan.get("expiry", "")
+        group_id = f"options_canary_{underlying}_{exp}_{datetime.now(timezone.utc).timestamp():.0f}"
+        legs_payload = []
+        for leg in plan["legs"]:
+            one_lot_qty = max(1, int(leg["quantity"]) // built_lots)
+            legs_payload.append({
+                "symbol": leg["symbol"], "side": leg["side"], "price": leg["price"],
+                "quantity": one_lot_qty * lots,
+                "strategy_name": "options_canary",
+                "product_type": "CARRYFORWARD",
+                "metadata": {"canary": True, "structure": plan_structure,
+                             "expiry": exp, "is_wing": leg.get("is_wing", False)},
+            })
+        result = await self.submit_multi_leg({
+            "legs": legs_payload, "strategy_name": "options_canary", "group_id": group_id,
+        })
+        logger.info("OPTIONS_CANARY: submitted %s %s (%d legs, %d lot[s])",
+                    plan_structure, underlying, len(legs_payload), lots)
+        return {"submitted": True, "structure": plan_structure, "underlying": underlying,
+                "lots": lots, "expiry": exp, "plan": plan, "execution": result}
 
     async def submit_multi_leg(self, payload: dict) -> dict:
         raw_legs = payload.get("legs") or []

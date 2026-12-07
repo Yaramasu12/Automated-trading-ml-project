@@ -248,16 +248,24 @@ class AuthIntegrationTests(unittest.TestCase):
         Authorization header; logout clears it. Uses an isolated client so the
         cookie does not leak into the other auth tests' shared client."""
         from fastapi.testclient import TestClient
-        from trading_platform.api.app import app
+        from trading_platform.api.app import app, _settings
+        from trading_platform.api.auth import login_secret
 
+        # The login secret is dashboard_password when set, else the API token.
+        # Resolve it from the app's own settings rather than hardcoding the token:
+        # a developer machine whose .env sets DASHBOARD_PASSWORD would otherwise
+        # fail this test even though the flow is correct (CI has no .env, so it
+        # used the token). "nope" is still guaranteed wrong (secret is non-empty).
+        secret = login_secret(_settings)
+        self.assertTrue(secret)
         client = TestClient(app)
         # Unauthenticated first.
         self.assertFalse(client.get("/auth/session").json()["authenticated"])
         self.assertEqual(client.get("/risk/rejections").status_code, 401)
         # Wrong password rejected.
         self.assertEqual(client.post("/auth/login", json={"password": "nope"}).status_code, 401)
-        # Correct password (API token doubles as the login secret) → cookie set.
-        self.assertEqual(client.post("/auth/login", json={"password": "test-token-xyz"}).status_code, 200)
+        # Correct password → cookie set.
+        self.assertEqual(client.post("/auth/login", json={"password": secret}).status_code, 200)
         self.assertTrue(client.get("/auth/session").json()["authenticated"])
         # Protected route now passes via the cookie alone (no bearer header).
         self.assertEqual(client.get("/risk/rejections").status_code, 200)

@@ -62,3 +62,29 @@ services:
       - LOCAL_LLM_PRIMARY_MODEL=nvidia/nemotron-3-nano
       - LOCAL_LLM_SECONDARY_MODEL=nvidia/nemotron-3-nano
       - LOCAL_LLM_COORDINATOR_MODEL=nvidia/nemotron-3-nano
+      # --- (4) INDEX OPTIONS, condition-correct (2026-12-07). VRP is currently
+      # NEGATIVE across indices (implied < realized), so selling condors is the
+      # WRONG trade; BUYING cheap vol is correct. Add long_straddle alongside
+      # condor: the executor runs each structure per (underlying, expiry) and each
+      # self-gates by VRP — condor enters only when VRP is RICH (>= SHORTVOL_MIN_VRP),
+      # long_straddle only when CHEAP (vrp <= SHORTVOL_MAX_VRP_LONG, default 0.0).
+      # They never both fire (mutually exclusive by regime). long_straddle is a
+      # pure BUY (call+put at ATM): max loss = premium paid, NO short leg, NO tail
+      # risk, passes block_naked_option_selling. Fills are labelled
+      # 'short_vol_long_straddle' (SEPARATE from 'short_vol_condor'), so the
+      # validated condor edge + its ML learning loop stay uncorrupted. CAVEAT:
+      # long_straddle is UNVALIDATED (backtest-rejected for drawdown; short_vol.py
+      # warns against enabling without the gate verdict) — this is a deliberate,
+      # clearly-labelled, defined-risk PAPER experiment at user request. Revert by
+      # restoring SHORTVOL_STRUCTURES=condor. PAPER only; LIVE untouched.
+      - SHORTVOL_STRUCTURES=condor,long_straddle
+      # --- (5) OPTIONS CANARY (2026-12-07): a once-a-day plumbing heartbeat that
+      # places ONE small defined-risk index-option structure (long straddle; falls
+      # back to condor) so the full options path is proven live every trading day,
+      # independent of any strategy. Labelled 'options_canary' -> EXCLUDED from the
+      # ML learning loop and from short_vol stats (runtime.place_options_canary +
+      # _on_fill). PAPER only (runtime refuses any other mode). Also triggerable on
+      # demand: POST /execution/options-canary. Disable with OPTIONS_CANARY_ENABLED=false.
+      - OPTIONS_CANARY_ENABLED=true
+      - OPTIONS_CANARY_UNDERLYING=NIFTY
+      - OPTIONS_CANARY_LOTS=1

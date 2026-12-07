@@ -762,6 +762,15 @@ async def enqueue_order(req: OrderRequest):
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
+@app.post("/execution/options-canary", dependencies=[_AuthDep])
+async def execution_options_canary(payload: dict | None = None):
+    """Fire the options-pipeline heartbeat once: place one small defined-risk
+    index-option structure (PAPER only) to prove the options path end-to-end.
+    Optional body: {"underlying": "NIFTY"}."""
+    underlying = (payload or {}).get("underlying")
+    return await runtime.place_options_canary(underlying)
+
+
 @app.get("/execution/manual-approvals", dependencies=[_AuthDep])
 def manual_approvals():
     return runtime.manual_approval_status()
