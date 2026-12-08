@@ -117,6 +117,15 @@ class ShortVolExecutor:
         # underlying (e.g. BANKNIFTY) doesn't burn the whole scan re-hammering the
         # same denied strike — but it DOES retry on a later scan cycle.
         self._neg_cache: dict[tuple[str, date], float] = {}
+        # Per-day cache of the IV-rank history series. The India-VIX 1-year daily
+        # candle fetch (NIFTY) is aggressively rate-limited yet its bars change at
+        # most once a day, and _iv_rank_history runs on EVERY build/scan — so
+        # without this it re-hammered the API every cycle ("exceeding access rate",
+        # observed 2026-12-08). Keyed (underlying, date) -> series. A failed fetch
+        # records a short cooldown in _iv_rank_cooldown so one throttled scan does
+        # not re-hammer all cycle, while still retrying later the same day.
+        self._iv_rank_cache: dict[tuple[str, date], list[float]] = {}
+        self._iv_rank_cooldown: dict[str, float] = {}
         # P4 anti-churn: (underlying, expiry_iso) -> trade-date on which an entry
         # was refused for a DAY-STABLE reason (a compliance/event block that will
         # reject identically on every scan that day). We skip re-attempting that
@@ -181,7 +190,31 @@ class ShortVolExecutor:
         snapshots. That's likely far short of MIN_IV_RANK_OBSERVATIONS for a
         long while for non-NIFTY underlyings — the correct, honest outcome
         (compute_iv_rank declines rather than fabricate a rank) until enough
-        real history exists, not a bug to work around here."""
+        real history exists, not a bug to work around here.
+
+        Cached per (underlying, day): the underlying fetch is rate-limited and
+        its daily bars change at most once a day, while this is called on every
+        build/scan. A failed fetch sets a short cooldown (SHORTVOL_FETCH_NEG_TTL)
+        so one throttled scan does not re-hammer the API all cycle, but it still
+        retries later the same day."""
+        u = underlying.strip().upper()
+        key = (u, datetime.now().date())
+        cached = self._iv_rank_cache.get(key)
+        if cached is not None:
+            return cached
+        failed_at = self._iv_rank_cooldown.get(u)
+        if failed_at is not None and (time.monotonic() - failed_at) < float(os.getenv("SHORTVOL_FETCH_NEG_TTL", "20")):
+            return []
+        series = self._fetch_iv_rank_history(u, lookback_days)
+        if series:
+            self._iv_rank_cache[key] = series
+            self._iv_rank_cooldown.pop(u, None)
+        else:
+            self._iv_rank_cooldown[u] = time.monotonic()
+        return series
+
+    def _fetch_iv_rank_history(self, underlying: str, lookback_days: int) -> list[float]:
+        """Uncached fetch for _iv_rank_history (see its docstring)."""
         if underlying.strip().upper() == "NIFTY":
             try:
                 import dataclasses
@@ -812,10 +845,11 @@ class ShortVolExecutor:
         )
 
     async def auto_enter(self, now_ist: datetime) -> dict:
-        """Attempt a condor entry on each configured underlying if we don't
+        """Attempt a defined-risk entry on each configured underlying if we don't
         already hold one. Honours SHORTVOL_AUTO_ENABLED (default off) and the
         §5 promotion ladder. VRP and chain-width gates live in build(); this
-        only decides *when* to look."""
+        decides *when* to look and *which* structure fits the current vol regime
+        (see the structure-selection note below)."""
         if not _env_flag("SHORTVOL_AUTO_ENABLED", False):
             return {"ran": False, "reason": "SHORTVOL_AUTO_ENABLED=false"}
         blocked = self.promotion_block_reason()
@@ -836,44 +870,74 @@ class ShortVolExecutor:
         # candle throttle already paces the handful of fetches, so covering all
         # slots is safe; an explicit SHORTVOL_MAX_ENTRIES_PER_SCAN can still raise
         # it further but can no longer silently starve a configured edge.
+        # Structure is chosen by the VOL REGIME per (underlying, expiry), not by a
+        # fixed rotation: the enabled structures are tried in order and the FIRST
+        # that submits wins. The credit structures (condor/put_spread/call_spread)
+        # only enter when VRP is RICH (vrp >= SHORTVOL_MIN_VRP); long_straddle /
+        # strangle only enter when vol is CHEAP (vrp <= SHORTVOL_MAX_VRP_LONG).
+        # Those gates (in ShortVolStrategy.decide) are disjoint, with a dead-zone
+        # between them, so "try each, take the first that submits" IS a regime
+        # switch: sell premium when it's rich, buy it when it's cheap, stand aside
+        # in between. (Before 2026-12-08 the structure was structures[i % len]
+        # keyed on the EXPIRY index — with the default SHORTVOL_MAX_EXPIRIES=1 that
+        # index was always 0, so long_straddle was unreachable and NO options
+        # entered at all on cheap-vol days, which is most days lately.)
         n_slots = max(1, len(self.auto_underlyings)) * max(1, int(os.getenv("SHORTVOL_MAX_EXPIRIES", "1")))
-        max_per_scan = max(n_slots, int(os.getenv("SHORTVOL_MAX_ENTRIES_PER_SCAN", "3")))
+        # A slot may try up to len(structures) builds before one submits (on the
+        # first scan of a cheap-vol day the credit structure declines, then the
+        # long-vol structure is tried). Size the cap to cover every slot x
+        # structure so trailing underlyings are never starved; the per-day price
+        # cache + candle throttle pace the fetches (ATM strikes are shared across
+        # structures on the same expiry, so real fetch count is far below this).
+        max_per_scan = max(n_slots * max(1, len(structures)),
+                           int(os.getenv("SHORTVOL_MAX_ENTRIES_PER_SCAN", "3")))
         attempts = 0
         first = True
         for underlying in self.auto_underlyings:
-            for i, expiry in enumerate(self.target_expiries(underlying)):
-                structure = structures[i % len(structures)]
+            for expiry in self.target_expiries(underlying):
                 expiry_iso = expiry.isoformat()
-                tag = {"underlying": underlying, "expiry": expiry_iso, "structure": structure}
+                slot = {"underlying": underlying, "expiry": expiry_iso}
+                # One structure per (underlying, expiry) — don't stack risk.
                 if self.has_open_condor(underlying, expiry):
-                    results.append({**tag, "submitted": False, "reason": "position already open"})
+                    results.append({**slot, "structure": None, "submitted": False,
+                                    "reason": "position already open"})
                     continue
-                # P4 anti-churn: if this slot was refused for a day-stable reason
-                # earlier today, don't rebuild + resubmit + roll back every scan.
+                # P4 anti-churn: a day-stable refusal (event-risk / compliance) is
+                # structure-independent, so it blocks the whole slot for the day.
                 if self._blocked_today.get((underlying, expiry_iso)) == now_ist.date():
-                    results.append({**tag, "submitted": False,
+                    results.append({**slot, "structure": None, "submitted": False,
                                     "reason": "skipped: day-stable block already hit today"})
                     continue
-                if attempts >= max_per_scan:
-                    results.append({**tag, "submitted": False, "reason": "deferred (per-scan cap)"})
-                    continue
-                if not first:
-                    await asyncio.sleep(float(os.getenv("SHORTVOL_ENTRY_SPACING", "2.5")))
-                first = False
-                attempts += 1
-                try:
-                    res = await self.enter(underlying, expiry, structure)
-                except Exception as exc:
-                    logger.warning("short-vol auto-enter failed for %s %s %s: %s",
-                                   underlying, expiry, structure, exc)
-                    res = {"submitted": False, "reason": f"error: {exc}"}
-                if _is_day_stable_block(res):
-                    self._blocked_today[(underlying, expiry_iso)] = now_ist.date()
-                    logger.info(
-                        "short-vol: %s %s refused for a day-stable reason — skipping further "
-                        "attempts today (%s)", underlying, expiry_iso, _block_reason_text(res)[:120],
-                    )
-                results.append({**tag, **res})
+                for structure in structures:
+                    tag = {**slot, "structure": structure}
+                    if attempts >= max_per_scan:
+                        results.append({**tag, "submitted": False, "reason": "deferred (per-scan cap)"})
+                        break
+                    if not first:
+                        await asyncio.sleep(float(os.getenv("SHORTVOL_ENTRY_SPACING", "2.5")))
+                    first = False
+                    attempts += 1
+                    try:
+                        res = await self.enter(underlying, expiry, structure)
+                    except Exception as exc:
+                        logger.warning("short-vol auto-enter failed for %s %s %s: %s",
+                                       underlying, expiry, structure, exc)
+                        res = {"submitted": False, "reason": f"error: {exc}"}
+                    if _is_day_stable_block(res):
+                        self._blocked_today[(underlying, expiry_iso)] = now_ist.date()
+                        logger.info(
+                            "short-vol: %s %s refused for a day-stable reason — skipping further "
+                            "attempts today (%s)", underlying, expiry_iso, _block_reason_text(res)[:120],
+                        )
+                    results.append({**tag, **res})
+                    # First structure that SUBMITS wins the slot (regime chosen).
+                    if res.get("submitted"):
+                        break
+                    # An event/compliance block is slot-wide — don't try the other
+                    # structure today (a VRP-regime decline is NOT day-stable, so
+                    # the next structure is still tried on this same scan).
+                    if self._blocked_today.get((underlying, expiry_iso)) == now_ist.date():
+                        break
         return {"ran": True, "results": results}
 
     # ── active exit management (profit target / stop loss) ───────────────────

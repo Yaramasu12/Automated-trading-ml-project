@@ -210,6 +210,72 @@ class ShortVolAutoEntryTests(unittest.TestCase):
         with mock.patch.dict(os.environ, {"SHORTVOL_MAX_EXPIRIES": "1"}):
             self.assertEqual(len(ex.target_expiries("NIFTY")), 1)
 
+    # ── VRP-regime structure selection (2026-12-08 fix) ──────────────────────
+    # Before the fix, structure was structures[i % len] keyed on the EXPIRY
+    # index; with the default MAX_EXPIRIES=1 that was always index 0 → always
+    # condor, so long_straddle could never be selected and no options entered on
+    # cheap-vol days. auto_enter now tries the enabled structures in order and
+    # takes the first that SUBMITS — and because the credit vs long-vol VRP gates
+    # are disjoint, that is a regime switch.
+    _REGIME_ENV = {
+        "SHORTVOL_AUTO_ENABLED": "true",
+        "SHORTVOL_AUTO_UNDERLYINGS": "NIFTY",
+        "SHORTVOL_MAX_EXPIRIES": "1",
+        "SHORTVOL_STRUCTURES": "condor,long_straddle",
+        "SHORTVOL_ENTRY_SPACING": "0",
+    }
+
+    def _run_regime(self, fake_enter):
+        from datetime import date as _date
+        exp = _date(2100, 1, 7)
+        ex = self._executor({}, expiries=[exp])
+        ex.enter = fake_enter  # instance attr shadows the method (no self arg)
+        with mock.patch.dict(os.environ, self._REGIME_ENV):
+            out = asyncio.run(ex.auto_enter(datetime(2026, 7, 13, 10, 30)))
+        self.assertTrue(out["ran"])
+        return out
+
+    def test_auto_enter_picks_long_straddle_when_vol_cheap(self):
+        tried = []
+        async def fake_enter(underlying, expiry, structure):
+            tried.append(structure)
+            if structure == "long_straddle":
+                return {"submitted": True, "structure": structure, "vrp": -2.1}
+            return {"submitted": False, "structure": structure,
+                    "reason": "vrp -2.1 < min 2.0 (premium not rich)"}
+        out = self._run_regime(fake_enter)
+        # condor tried first (declined on thin premium), then long_straddle won.
+        self.assertEqual(tried, ["condor", "long_straddle"])
+        submitted = [r for r in out["results"] if r.get("submitted")]
+        self.assertEqual(len(submitted), 1)
+        self.assertEqual(submitted[0]["structure"], "long_straddle")
+
+    def test_auto_enter_picks_condor_when_vol_rich_and_skips_long(self):
+        tried = []
+        async def fake_enter(underlying, expiry, structure):
+            tried.append(structure)
+            if structure == "condor":
+                return {"submitted": True, "structure": structure, "vrp": 4.0}
+            return {"submitted": False, "structure": structure,
+                    "reason": "vrp 4.0 > max 0.0 for long-vol entry"}
+        out = self._run_regime(fake_enter)
+        # condor submitted first → long_straddle never attempted (one per slot).
+        self.assertEqual(tried, ["condor"])
+        submitted = [r for r in out["results"] if r.get("submitted")]
+        self.assertEqual(len(submitted), 1)
+        self.assertEqual(submitted[0]["structure"], "condor")
+
+    def test_auto_enter_dead_zone_enters_nothing(self):
+        # VRP sits between the two gates (e.g. 1.5): both decline, nothing submits,
+        # but BOTH structures are genuinely attempted.
+        tried = []
+        async def fake_enter(underlying, expiry, structure):
+            tried.append(structure)
+            return {"submitted": False, "structure": structure, "reason": "declined (dead-zone)"}
+        out = self._run_regime(fake_enter)
+        self.assertEqual(tried, ["condor", "long_straddle"])
+        self.assertFalse(any(r.get("submitted") for r in out["results"]))
+
 
 class MultiIndexTests(unittest.TestCase):
     """The same path must be correct across indices with very different price

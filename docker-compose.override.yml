@@ -1,12 +1,24 @@
-# Operational override (2026-11-27).
+# Operational override (2026-11-27; directional turned OFF 2026-12-08).
 #
-# (1) DIRECTIONAL PAPER TRADING ENABLED at user request, to observe the full
-#     end-to-end flow for stocks + futures (not just index-option short-vol).
+# 2026-12-08 UPDATE — after the first live scan day on the unblocked pipeline,
+# directional paper proved to be exactly the honest no-edge churn it was labelled
+# as: 51 fills, 3 winners (5.9%), ~-Rs663 on the day, almost all stop-outs. At the
+# user's instruction it is now turned OFF (AGENT_DIRECTIONAL_ENABLED=false) and the
+# platform is focused on OPTIONS (short-vol condor/long-straddle by VRP regime) +
+# the daily options canary. Turning directional off ALSO removes the perpetual
+# index/stock-futures risk-rejections (position_size / symbol_exposure) that were
+# the "orders with no quantity" on the dashboard — the directional generator was
+# their only source. The edge-gate relaxations in note (3) are now DORMANT (they
+# only affect the orchestrated directional path); they are kept, clearly marked, so
+# re-enabling directional is a one-line flip. Re-enable: AGENT_DIRECTIONAL_ENABLED=true.
+#
+# (1) DIRECTIONAL PAPER TRADING (now OFF) was enabled at user request to observe the
+#     full end-to-end flow for stocks + futures (not just index-option short-vol).
 #     AGENT_DIRECTIONAL_ENABLED=true un-suppresses directional candidates so they
 #     are enqueued -> gated -> filled as PAPER orders, and (via runtime.py:206,
 #     block_futures_opening = not directional_on) also unblocks futures opening.
 #     NOTE: directional momentum has NO proven edge in backtests (~coin-flip);
-#     this is for watching the pipeline work, not a validated strategy. PAPER only.
+#     this was for watching the pipeline work, not a validated strategy. PAPER only.
 #
 # (2) SCAN UNIVERSE bounded to indices + ~12 liquid large-caps (NOT the full
 #     ~200-symbol universe) so directional scanning produces real stock/futures
@@ -38,9 +50,14 @@
 services:
   trading-api:
     environment:
-      - AGENT_DIRECTIONAL_ENABLED=true
+      # Directional OFF (2026-12-08) — honest no-edge churn; see header. Flip to
+      # true to re-enable the stocks+futures paper experiment.
+      - AGENT_DIRECTIONAL_ENABLED=false
+      # Scan universe still used by short-vol (indices) + canary; the large-caps
+      # only matter when directional is on.
       - AGENT_SCAN_UNDERLYINGS=NIFTY,BANKNIFTY,FINNIFTY,SENSEX,RELIANCE,TCS,INFY,HDFCBANK,ICICIBANK,SBIN,KOTAKBANK,AXISBANK,MARUTI,SUNPHARMA,BHARTIARTL,BAJFINANCE
-      # --- directional-paper edge-gate relaxation (see note 3 above); PAPER only ---
+      # --- directional-paper edge-gate relaxation (see note 3); DORMANT while
+      # --- AGENT_DIRECTIONAL_ENABLED=false (these only gate the directional path) ---
       # Lift the advisory neural uncertainty veto (coin-flip model always ~0.97).
       - NEURAL_UNCERTAINTY_VETO=1.0
       # Relax profit_guard's advisory edge gates. MEASURED on 2026-12-07 via
@@ -62,13 +79,19 @@ services:
       - LOCAL_LLM_PRIMARY_MODEL=nvidia/nemotron-3-nano
       - LOCAL_LLM_SECONDARY_MODEL=nvidia/nemotron-3-nano
       - LOCAL_LLM_COORDINATOR_MODEL=nvidia/nemotron-3-nano
-      # --- (4) INDEX OPTIONS, condition-correct (2026-12-07). VRP is currently
-      # NEGATIVE across indices (implied < realized), so selling condors is the
-      # WRONG trade; BUYING cheap vol is correct. Add long_straddle alongside
-      # condor: the executor runs each structure per (underlying, expiry) and each
-      # self-gates by VRP — condor enters only when VRP is RICH (>= SHORTVOL_MIN_VRP),
-      # long_straddle only when CHEAP (vrp <= SHORTVOL_MAX_VRP_LONG, default 0.0).
-      # They never both fire (mutually exclusive by regime). long_straddle is a
+      # --- (4) INDEX OPTIONS, condition-correct (2026-12-07; regime-selection code
+      # fix 2026-12-08). VRP is currently NEGATIVE across indices (implied <
+      # realized), so selling condors is the WRONG trade; BUYING cheap vol is
+      # correct. Add long_straddle alongside condor. IMPORTANT: before 2026-12-08
+      # the executor picked structure by structures[i % len] keyed on the EXPIRY
+      # index, which (with MAX_EXPIRIES=1) was ALWAYS condor — long_straddle could
+      # never be selected, so on cheap-vol days NO index options entered at all
+      # (the symptom the user reported). Fixed in short_vol_executor.auto_enter:
+      # it now tries the enabled structures in order and takes the FIRST that
+      # SUBMITS. Because the gates are disjoint — condor enters only when VRP is
+      # RICH (>= SHORTVOL_MIN_VRP), long_straddle only when CHEAP (vrp <=
+      # SHORTVOL_MAX_VRP_LONG, default 0.0) — that is a true regime switch and they
+      # never both fire. long_straddle is a
       # pure BUY (call+put at ATM): max loss = premium paid, NO short leg, NO tail
       # risk, passes block_naked_option_selling. Fills are labelled
       # 'short_vol_long_straddle' (SEPARATE from 'short_vol_condor'), so the

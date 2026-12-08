@@ -73,6 +73,6 @@ This codebase repeatedly suffered from fake edge and inert components presented 
 ## Landmines
 
 - `sklearn HistGradientBoostingClassifier` deadlocks (OpenMP) on this macOS Python.framework build — use plain `GradientBoostingClassifier`.
-- Runtime state (trades, equity, exit plans, OMS events) lives in SQLite under `data/` — gitignored, never commit; exit plans are restored on startup, so schema changes need migration thought.
+- Runtime state persistence is **split** (confirmed 2026-12-08). When `DATABASE_URL` is set (the Docker stack points it at the `timescaledb` Postgres service, db `trading`), the **money ledger — `trades` (time column is `ts`), `daily_pnl`, `open_positions`, `portfolio_snapshots` — lives in Postgres**, and the SQLite `data/trading.db` is a legacy fallback whose money tables are stale (frozen 2026-11-20). Audit live P&L against Postgres, not that file (`docker exec -i trading-api python -` → `psycopg2.connect(os.environ["DATABASE_URL"])`). Meanwhile `risk_events`, `decision_traces`, `active_exit_plans` (in `data/trading.db`) and all OMS lifecycle events (`data/oms_events.db`) still write to SQLite regardless of `DATABASE_URL`. All of `data/` is gitignored, never commit; exit plans are restored on startup, so schema changes need migration thought.
 - `backtesting/` fills at next-bar open and models slippage (half-spread + √-impact); don't introduce close-of-bar lookahead when touching it.
 - Angel One API is rate-limited; historical candles are cached to `data/historical/*.csv` by the training script.
