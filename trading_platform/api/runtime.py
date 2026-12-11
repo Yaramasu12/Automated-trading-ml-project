@@ -3774,12 +3774,40 @@ class TradingRuntime:
 
         interval = float(self.settings.chain_capture_interval_seconds)
         underlyings = list(self.settings.chain_capture_underlyings)
+        # Round-robin start offset. ROOT CAUSE (found 2026-12-11): the tick
+        # iterates underlyings in a FIXED order and RETURNS EARLY on an Angel
+        # rate-limit (see _run_chain_capture_tick), so once the per-sweep candle
+        # budget is exhausted the LAST underlyings are never reached — they are
+        # systematically starved. That silently froze FINNIFTY (3rd of
+        # NIFTY,BANKNIFTY,FINNIFTY) at 2026-10-08 while the first two stayed
+        # current to 12-11, and would equally starve any index appended to the
+        # list (SENSEX/BANKEX/MIDCPNIFTY). Rotating the start each pass gives
+        # every underlying a fair turn at the front, so none is permanently last.
+        #
+        # The loop (not the tick) owns the rate-limit COOLDOWN cadence, and the
+        # rotation offset advances ONLY on a pass that actually sweeps — never on
+        # a cooldown-skipped one. If instead the offset advanced every interval,
+        # the fixed 1-run-then-N-skip cadence could alias with the underlying
+        # count (e.g. a 4-pass cadence vs 6 underlyings only ever lands on even
+        # offsets) and still starve half the list. Advancing only on real sweeps
+        # makes consecutive sweeps use consecutive offsets, covering everyone.
+        rot = 0
         while True:
             try:
                 await _aio.sleep(interval)
                 if not underlyings or not is_market_open(now_ist()):
                     continue
-                await _aio.to_thread(self._run_chain_capture_tick, underlyings)
+                if self._chain_capture_skip_passes > 0:
+                    # Cooling down after a rate-limited sweep — don't hammer
+                    # Angel, and don't advance the rotation (position is held
+                    # so the next real sweep resumes fair round-robin).
+                    self._chain_capture_skip_passes -= 1
+                    continue
+                n = len(underlyings)
+                start = rot % n
+                ordered = underlyings[start:] + underlyings[:start]
+                rot += 1
+                await _aio.to_thread(self._run_chain_capture_tick, ordered)
             except _aio.CancelledError:
                 break
             except Exception as exc:
@@ -3917,13 +3945,12 @@ class TradingRuntime:
         onto SYNTHETIC bars. Capturing IV history is worth doing, but not at
         the cost of starving the decision path of real data.
 
-        On a pass that fails outright, skip the next few passes instead of
-        re-hammering. Self-clearing: one clean pass resets the breaker.
+        On a pass that fails outright it SETS a cooldown (_chain_capture_skip_passes)
+        instead of re-hammering; the caller loop (_periodic_chain_capture_loop)
+        OWNS consuming that cooldown and the round-robin rotation, so this method
+        just runs the sweep it is handed. Self-clearing: a clean pass leaves the
+        cooldown at 0.
         """
-        if self._chain_capture_skip_passes > 0:
-            self._chain_capture_skip_passes -= 1
-            return
-
         failures = 0
         for underlying in underlyings:
             try:

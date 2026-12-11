@@ -58,7 +58,10 @@ services:
       # CRUDEOILM (MCX mini crude, lot 10) added so the MCX commodity session
       # (09:00–23:25 IST) is active and the feed subscribes it — enables the
       # commodity canary in note (7). It is partitioned as a commodity underlying.
-      - AGENT_SCAN_UNDERLYINGS=NIFTY,BANKNIFTY,FINNIFTY,SENSEX,RELIANCE,TCS,INFY,HDFCBANK,ICICIBANK,SBIN,KOTAKBANK,AXISBANK,MARUTI,SUNPHARMA,BHARTIARTL,BAJFINANCE,CRUDEOILM
+      # MIDCPNIFTY + BANKEX added 2026-12-11 so the out-of-band candle warmer
+      # pre-fills their underlying daily bars (spot/realized-vol) ahead of the
+      # all-index canary (note 5) and chain capture (note 9).
+      - AGENT_SCAN_UNDERLYINGS=NIFTY,BANKNIFTY,FINNIFTY,MIDCPNIFTY,SENSEX,BANKEX,RELIANCE,TCS,INFY,HDFCBANK,ICICIBANK,SBIN,KOTAKBANK,AXISBANK,MARUTI,SUNPHARMA,BHARTIARTL,BAJFINANCE,CRUDEOILM
       # --- directional-paper edge-gate relaxation (see note 3); DORMANT while
       # --- AGENT_DIRECTIONAL_ENABLED=false (these only gate the directional path) ---
       # Lift the advisory neural uncertainty veto (coin-flip model always ~0.97).
@@ -117,8 +120,14 @@ services:
       # OPTIONS IN ALL INDICES (2026-12-11): the canary fires one defined-risk
       # long straddle per index per day across this whole list, so the options
       # path is proven live for every index, not just NIFTY. Each index is
-      # tracked independently with a no-stack guard.
-      - OPTIONS_CANARY_UNDERLYINGS=NIFTY,BANKNIFTY,FINNIFTY,SENSEX
+      # tracked independently with a no-stack guard. EXPANDED 2026-12-11 to the
+      # full liquid NSE+BSE index-option universe — NSE: NIFTY, BANKNIFTY,
+      # FINNIFTY, MIDCPNIFTY; BSE: SENSEX, BANKEX (all six chains verified live).
+      # This is now possible because the paper account was recapitalized to
+      # Rs3,000,000 (note 8): one lot of even the priciest straddle (BANKEX,
+      # ~Rs61k, a monthly) is ~2.5% of equity, inside the 5% per-position cap, so
+      # every index clears the real risk controls WITHOUT any being bypassed.
+      - OPTIONS_CANARY_UNDERLYINGS=NIFTY,BANKNIFTY,FINNIFTY,MIDCPNIFTY,SENSEX,BANKEX
       - OPTIONS_CANARY_LOTS=1
       # OPTION A (user-chosen 2026-12-11): make the canary a TRUE daily heartbeat.
       # force_entry=true -> it places one tiny defined-risk ATM long straddle (pure
@@ -210,3 +219,38 @@ services:
       - COMMODITY_CANARY_ENABLED=true
       - COMMODITY_CANARY_UNDERLYING=CRUDEOILM
       - COMMODITY_CANARY_LOTS=1
+      # --- (8) PAPER RECAPITALIZATION (2026-12-11). The all-index canary (5)
+      # could only fire for NIFTY+SENSEX on Rs1,000,000 equity: one lot of the
+      # monthly-expiry straddles (weeklies were abolished for BANKNIFTY/FINNIFTY/
+      # MIDCPNIFTY/BANKEX) cost more than the 5% per-position risk budget, so the
+      # BUILD refused at risk_cap_lots<1 ("risk budget too small for one lot").
+      # That gate is a REAL risk control and must NOT be bypassed for the canary
+      # (a Rs48-61k straddle genuinely is ~5% of a Rs1,000,000 account — not the
+      # "small" heartbeat it is meant to be). The honest fix is to give the paper
+      # account enough capital that these straddles truly ARE small: raised to
+      # Rs3,000,000 (a +2,000,000 deposit into the live PAPER ledger, preserving
+      # the honest realized-P&L history). At Rs3,000,000 the priciest straddle
+      # (BANKEX ~Rs61k) is ~2.5% of equity, with headroom to ~IV 35%, so all six
+      # indices clear BOTH 5% caps (short_vol risk_budget AND RiskEngine
+      # max_position_pct) LEGITIMATELY. The canary still self-caps to exactly
+      # OPTIONS_CANARY_LOTS (1), so higher capital never scales it up. PAPER only.
+      # Kept in sync with .env (INITIAL_CAPITAL=3000000), which feeds both
+      # services via docker-compose.yml's ${INITIAL_CAPITAL} interpolation; set
+      # here explicitly too so the committed intent is unambiguous.
+      - INITIAL_CAPITAL=3000000
+      # --- (9) CHAIN CAPTURE — all indices + starvation fix (2026-12-11).
+      # The forward chain-capture job (per-underlying ATM IV history for research
+      # + the edge gate's trailing-60d premium) covered only the code default
+      # NIFTY,BANKNIFTY,FINNIFTY, and FINNIFTY had silently frozen at 2026-10-08.
+      # ROOT CAUSE: _periodic_chain_capture_loop swept a FIXED order and the tick
+      # returns early on an Angel rate-limit, so the LAST underlying was starved
+      # once the per-sweep candle budget ran out. Fixed in runtime.py with a
+      # round-robin that advances only on real sweeps (never on cooldown-skipped
+      # ones). With that fix it is now safe to capture the full index universe:
+      - CHAIN_CAPTURE_UNDERLYINGS=NIFTY,BANKNIFTY,FINNIFTY,MIDCPNIFTY,SENSEX,BANKEX
+  scheduler:
+    environment:
+      # Keep the scheduler's goal/target math on the same recapitalized basis as
+      # trading-api (note 8). docker-compose.yml interpolates ${INITIAL_CAPITAL}
+      # for both services; pinned here so an override of .env can't split them.
+      - INITIAL_CAPITAL=3000000
