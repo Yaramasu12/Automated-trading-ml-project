@@ -515,7 +515,14 @@ class ShortVolExecutor:
         out["goal_phase"] = goal_phase
         out["goal_scaling_factor"] = round(goal_scale, 2)
         lots = decision.lots
-        if goal_scale < 1.0:
+        # The CANARY heartbeat (force_entry) is NOT a return-seeking trade, so the
+        # goal governor — a return-OPTIMISATION throttle that shrinks sizing when
+        # the book lags its annual target — must not gate it (it was zeroing the
+        # 1-lot heartbeat, e.g. SENSEX at phase=LAGGING). This skips ONLY that
+        # return throttle; the fixed-fractional risk-budget cap (a real risk
+        # control, applied in decide()) and every other guard still hold, so the
+        # canary stays a minimum-size, defined-risk position.
+        if goal_scale < 1.0 and not force_entry:
             lots = math.floor(decision.lots * goal_scale)
             if lots < 1:
                 out["enter"] = False

@@ -878,6 +878,19 @@ class LongVolExecutorBuildTests(IvRankGateTests):
         self.assertFalse(plan["enter"])
         self.assertIn("not cheap enough", plan["reason"])
 
+    def test_force_entry_canary_bypasses_vrp_and_goal_governance(self):
+        """The CANARY heartbeat: force_entry both bypasses the rich-premium VRP
+        gate AND is not zeroed by the goal governor (a return throttle, not a
+        risk control) — so a 1-lot defined-risk straddle still builds even in a
+        rich-premium, lagging-goal regime where it would normally refuse twice."""
+        ex = self._executor(atm_premium=250.0)  # rich premium -> VRP gate refuses
+        with mock.patch.object(ex, "_goal_scaling_factor", return_value=(0.1, "LAGGING")):
+            plan = ex.build("NIFTY", structure="long_straddle", force_entry=True)
+        self.assertTrue(plan["enter"], plan.get("reason"))
+        self.assertGreaterEqual(plan["lots"], 1)
+        self.assertEqual(len(plan["legs"]), 2)
+        self.assertTrue(all(l["side"] == "BUY" for l in plan["legs"]))
+
     def test_strangle_uses_two_distinct_otm_strikes(self):
         ex = self._executor(atm_premium=180.0, closes=_flat_closes(daily_vol=0.02))
         plan = ex.build("NIFTY", structure="strangle")
