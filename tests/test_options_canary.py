@@ -51,7 +51,13 @@ class OptionsCanaryTests(unittest.TestCase):
         self.assertIn("PAPER-only", out["reason"])
 
     def test_builds_isolated_one_lot_long_straddle(self):
-        runtime = TradingRuntime()  # PAPER by default
+        runtime = TradingRuntime()
+        # Pin PAPER explicitly: place_options_canary's first guard refuses in any
+        # non-PAPER mode, and a full-suite `unittest discover` run can leave a
+        # non-PAPER execution mode on shared state by the time this test builds
+        # its runtime (green in isolation, flaky under discover). This keeps the
+        # canary tests deterministic regardless of ordering.
+        runtime.set_execution_mode("PAPER")
         runtime.short_vol_executor = Mock()
         runtime.short_vol_executor.build = Mock(return_value=_straddle_plan())
         captured: dict = {}
@@ -80,7 +86,13 @@ class OptionsCanaryTests(unittest.TestCase):
         'commodity_canary' and the order, every leg and the group_id carry that
         label (so _on_fill's '*canary*' exclusion keeps it out of ML learning and
         it is distinguishable from the index canary on the dashboard)."""
-        runtime = TradingRuntime()  # PAPER by default
+        runtime = TradingRuntime()
+        # Pin PAPER explicitly: place_options_canary's first guard refuses in any
+        # non-PAPER mode, and a full-suite `unittest discover` run can leave a
+        # non-PAPER execution mode on shared state by the time this test builds
+        # its runtime (green in isolation, flaky under discover). This keeps the
+        # canary tests deterministic regardless of ordering.
+        runtime.set_execution_mode("PAPER")
         runtime.short_vol_executor = Mock()
         runtime.short_vol_executor.build = Mock(return_value=_straddle_plan())
         captured: dict = {}
@@ -110,6 +122,7 @@ class OptionsCanaryTests(unittest.TestCase):
         long_straddle, with force_entry=True, and a condor is never attempted
         (even though the straddle's VRP gate would normally decline)."""
         runtime = TradingRuntime()
+        runtime.set_execution_mode("PAPER")  # see note in test_builds_isolated_*
         calls: list[tuple[str, bool]] = []
 
         def _build(underlying, expiry, structure, force_entry=False):
@@ -139,6 +152,7 @@ class OptionsCanaryTests(unittest.TestCase):
         it tries a long straddle, never forces entry, and falls back to a condor
         when the straddle can't build in the current regime."""
         runtime = TradingRuntime()
+        runtime.set_execution_mode("PAPER")  # see note in test_builds_isolated_*
         condor = {"enter": True, "lots": 1, "expiry": "2026-12-11", "vrp": 3.0,
                   "legs": [
                       {"symbol": "NIFTY11DEC2625600PE", "side": "SELL", "price": 60.0,
