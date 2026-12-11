@@ -1,14 +1,24 @@
 from __future__ import annotations
 
+import json
 import os
 import threading
 import time
-from datetime import datetime
+from collections import OrderedDict, deque
+from datetime import date, datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 from trading_platform.broker import auth_health
 from trading_platform.config import Settings
 from trading_platform.domain.models import Instrument, MarketBar
+from trading_platform.logging_safety import note_swallowed
+
+# Angel One only serves ONE_DAY as an immutable-history interval: every past
+# daily bar is frozen; only the current session's bar keeps updating. That is
+# exactly what makes the persistent L2 store below sound — we keep the frozen
+# history on disk forever and only ever re-fetch the moving trailing edge.
+_PERSISTABLE_INTERVALS = {"ONE_DAY"}
 
 
 def _rate_limited(err_text: str) -> bool:
@@ -16,19 +26,197 @@ def _rate_limited(err_text: str) -> bool:
     return "access rate" in t or "exceeding" in t
 
 
+def _bar_to_row(b: MarketBar) -> list:
+    return [b.timestamp.isoformat(), b.open, b.high, b.low, b.close, b.volume]
+
+
+def _row_to_bar(symbol: str, row: list) -> MarketBar:
+    return MarketBar(
+        timestamp=datetime.fromisoformat(str(row[0])),
+        symbol=symbol,
+        open=float(row[1]),
+        high=float(row[2]),
+        low=float(row[3]),
+        close=float(row[4]),
+        volume=int(float(row[5] or 0)),
+    )
+
+
+def _merge_daily(old: list[MarketBar], new: list[MarketBar]) -> list[MarketBar]:
+    """Merge two daily-bar lists, deduping by calendar date. A bar from `new`
+    for the same date WINS — that is how today's still-forming bar (and any
+    late correction to a recent bar) overwrites the frozen copy on disk."""
+    by_date: dict[date, MarketBar] = {b.timestamp.date(): b for b in old}
+    for b in new:
+        by_date[b.timestamp.date()] = b
+    return [by_date[d] for d in sorted(by_date)]
+
+
 class AngelOneHistoricalDataProvider:
     """Historical candles via Angel One SmartConnect.getCandleData()."""
 
     # Process-wide candle-call pacing. Angel One throttles the candle endpoint
     # hard, and it is hit from MANY paths (decision-pipeline bars, short-vol ATM
-    # option prices, previews). Per-caller throttles are not enough — the paths
-    # race each other and trip "exceeding access rate", which forces the
-    # decision pipeline onto SYNTHETIC data (the cardinal-sin fallback). A single
-    # class-level lock + min-interval serialises every candle call across threads
-    # so the aggregate stays under the limit; a rate-limit still triggers bounded
-    # backoff-retry here rather than propagating to the synthetic fallback.
+    # option prices, the options-chain collector's per-strike prices, IV-rank
+    # history, previews). Per-caller throttles are not enough — the paths race
+    # each other and trip "exceeding access rate", which forces the decision
+    # pipeline to skip underlyings (fail-closed, never synthetic). TWO shared
+    # governors keep the aggregate under Angel's limit no matter who calls:
+    #   1. a min-interval between calls (ANGEL_ONE_CANDLE_MIN_INTERVAL), and
+    #   2. a rolling PER-MINUTE ceiling (ANGEL_ONE_CANDLE_MAX_PER_MIN) — Angel
+    #      caps the historical API per minute, and a steady stream under the
+    #      per-second limit can still breach the per-minute cap during the cold
+    #      market-open burst. The bucket makes an over-budget burst WAIT rather
+    #      than fail.
     _rate_lock = threading.Lock()
     _last_call_ts: float = 0.0
+    _call_times: "deque[float]" = deque()
+
+    # ── L1: process-wide in-memory candle RESULT cache ──────────────────────
+    # getCandleData is the single rate-limited artery EVERY instrument type
+    # shares — indices, equities, options, futures and commodities all resolve
+    # history and fallback prices through get_candles() below. Repeated
+    # identical windows (dashboard /short-vol/preview polling, multi-underlying
+    # decision scans, the options-chain collector, the canary's price fallback)
+    # used to each hit the network and race one another into "exceeding access
+    # rate", starving the entire options path (observed 2026-12-09: 36 sweeps,
+    # zero options placed). A short-TTL cache keyed by
+    # (exchange, token, interval, from-date, to-bucket) collapses them to ONE
+    # network call per instrument-window per TTL. Only successful, non-empty
+    # results are cached; a failure keeps the throttle+backoff+retry so an
+    # outage is never frozen in as "no data".
+    _cache_lock = threading.Lock()
+    _cache: "OrderedDict[tuple, list]" = OrderedDict()
+    _CACHE_MAX = 4096
+
+    # ── L2: persistent on-disk DAILY store ──────────────────────────────────
+    # L1 only survives within one TTL and one process. The dominant load is the
+    # cold market-OPEN burst: hundreds of DISTINCT first-time daily windows
+    # (17 underlyings + 4 index chains x ~22 strikes + 246-day IV-rank history)
+    # that L1 cannot pre-fill. Because daily history is immutable, we persist it
+    # to disk (shared ./data mount, so it survives restarts AND spans days) and
+    # on each request serve the frozen history from disk, fetching from Angel
+    # ONLY the moving trailing edge (today's bar). This turns the day-2+ cold
+    # open from ~100 x 250-bar network fetches into ~100 x 1-bar fetches, each
+    # then collapsed by L1 — the burst that CAUSES the rate-limit trips is gone.
+    # Honesty: L2 stores and serves REAL Angel bars only. It never fabricates a
+    # bar; a required trailing fetch that is rate-limited still fails closed
+    # (the caller skips the underlying this scan), exactly as before.
+    _l2_lock = threading.Lock()
+
+    @classmethod
+    def _cache_ttl(cls) -> float:
+        return float(os.getenv("ANGEL_ONE_CANDLE_CACHE_TTL", "90"))
+
+    @classmethod
+    def _max_per_min(cls) -> int:
+        return int(os.getenv("ANGEL_ONE_CANDLE_MAX_PER_MIN", "150"))
+
+    @classmethod
+    def _make_cache_key(cls, instrument: Instrument, interval: str,
+                        from_dt: datetime, to_dt: datetime, ttl: float) -> tuple:
+        # from_dt is a stable per-day lower bound (how far back the caller wants);
+        # to_dt tracks "now", so bucket it by TTL. Repeated "last N days ending
+        # now" calls inside one TTL window share a key; a deeper-history request
+        # (earlier from-date) keeps its own key; freshness is bounded by one
+        # bucket (<= TTL seconds stale).
+        to_bucket = int(to_dt.timestamp() // ttl) if ttl > 0 else 0
+        return (
+            instrument.exchange.value,
+            str(instrument.token),
+            interval,
+            from_dt.strftime("%Y-%m-%d"),
+            to_bucket,
+        )
+
+    @classmethod
+    def _cache_get(cls, key: tuple) -> list | None:
+        with cls._cache_lock:
+            bars = cls._cache.get(key)
+            if bars is None:
+                return None
+            cls._cache.move_to_end(key)
+            return list(bars)   # shallow copy so a caller can never corrupt the cache
+
+    @classmethod
+    def _cache_put(cls, key: tuple, bars: list) -> None:
+        with cls._cache_lock:
+            cls._cache[key] = list(bars)
+            cls._cache.move_to_end(key)
+            while len(cls._cache) > cls._CACHE_MAX:
+                cls._cache.popitem(last=False)
+
+    @classmethod
+    def clear_cache(cls) -> None:
+        """Drop every cached candle window (e.g. after an instrument refresh).
+        Clears L1 only — the persistent L2 store holds immutable daily history
+        and is keyed by token, so an instrument refresh never invalidates it."""
+        with cls._cache_lock:
+            cls._cache.clear()
+        with cls._rate_lock:
+            cls._call_times.clear()
+            cls._last_call_ts = 0.0
+
+    # ──────────────────────────────────────────── L2 persistent daily store
+    @classmethod
+    def _l2_enabled(cls) -> bool:
+        return os.getenv("ANGEL_ONE_DAILY_CACHE_ENABLED", "true").strip().lower() in {"1", "true", "yes", "on"}
+
+    @classmethod
+    def _l2_fresh_sec(cls) -> float:
+        # How stale today's daily bar may be before we re-fetch it. This is the
+        # lever that cuts Angel request COUNT (not just size): Angel rate-limits
+        # by number of requests, so if this is shorter than the scan cadence
+        # (~300s) EVERY instrument re-fetches EVERY scan and the cold-open burst
+        # still trips (observed 2026-12-10/11). A daily bar does NOT need 90s
+        # freshness — realized-vol/IV-rank use COMPLETED days, and live ENTRY
+        # pricing goes through the live tick (PriceResolutionService), not this
+        # fallback. So we default to 30 MINUTES: each instrument's daily bar is
+        # fetched at most ~twice a session; every scan in between is served from
+        # disk with ZERO network calls. Overridable per deploy.
+        return float(os.getenv("ANGEL_ONE_DAILY_CACHE_FRESH_SEC", "1800"))
+
+    @classmethod
+    def _l2_dir(cls) -> Path:
+        return Path(os.getenv("ANGEL_ONE_DAILY_CACHE_DIR", "data/candle_cache"))
+
+    @classmethod
+    def _l2_file(cls, exchange: str, token: str, interval: str) -> Path:
+        return cls._l2_dir() / f"{exchange}_{token}_{interval}.json"
+
+    @classmethod
+    def _l2_load(cls, path: Path, symbol: str) -> tuple[list[MarketBar], float]:
+        """Return (sorted bars, fetched_at epoch). Any problem → ([], 0.0) so the
+        network path takes over; a bad file never breaks a scan."""
+        try:
+            with cls._l2_lock:
+                if not path.exists():
+                    return [], 0.0
+                raw = path.read_text(encoding="utf-8")
+            doc = json.loads(raw)
+            bars = [_row_to_bar(symbol, r) for r in doc.get("bars", [])]
+            bars.sort(key=lambda b: b.timestamp)
+            return bars, float(doc.get("fetched_at", 0.0))
+        except Exception as exc:
+            note_swallowed("angel_history.l2_load", exc)
+            return [], 0.0
+
+    @classmethod
+    def _l2_store(cls, path: Path, bars: list[MarketBar], fetched_at: float) -> None:
+        """Atomically persist merged daily bars. Best-effort: a disk problem is
+        swallowed (the fetched result is still served to the caller)."""
+        if not bars:
+            return
+        try:
+            doc = {"fetched_at": fetched_at, "bars": [_bar_to_row(b) for b in bars]}
+            payload = json.dumps(doc, separators=(",", ":"))
+            with cls._l2_lock:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                tmp = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+                tmp.write_text(payload, encoding="utf-8")
+                os.replace(tmp, path)   # atomic on the same filesystem
+        except Exception as exc:
+            note_swallowed("angel_history.l2_store", exc)
 
     def __init__(self, settings: Settings, smart_api: Any | None = None):
         self.settings = settings
@@ -40,23 +228,42 @@ class AngelOneHistoricalDataProvider:
 
     def _throttle(self) -> None:
         interval = float(os.getenv("ANGEL_ONE_CANDLE_MIN_INTERVAL", "0.4"))
+        cap = self._max_per_min()
         with AngelOneHistoricalDataProvider._rate_lock:
-            wait = interval - (time.monotonic() - AngelOneHistoricalDataProvider._last_call_ts)
+            now = time.monotonic()
+            # Per-minute rolling ceiling: if the last 60s already hold `cap`
+            # calls, wait until the oldest falls out of the window. Holding the
+            # lock while we wait serialises all candle callers behind the budget.
+            if cap > 0:
+                ct = AngelOneHistoricalDataProvider._call_times
+                while True:
+                    while ct and now - ct[0] > 60.0:
+                        ct.popleft()
+                    if len(ct) < cap:
+                        break
+                    sleep_for = 60.0 - (now - ct[0]) + 0.005
+                    if sleep_for > 0:
+                        time.sleep(sleep_for)
+                    now = time.monotonic()
+            # Min-interval between consecutive calls.
+            wait = interval - (now - AngelOneHistoricalDataProvider._last_call_ts)
             if wait > 0:
                 time.sleep(wait)
-            AngelOneHistoricalDataProvider._last_call_ts = time.monotonic()
+                now = time.monotonic()
+            AngelOneHistoricalDataProvider._last_call_ts = now
+            if cap > 0:
+                AngelOneHistoricalDataProvider._call_times.append(now)
 
-    def get_candles(
+    def _fetch_network(
         self,
         instrument: Instrument,
         from_dt: datetime,
         to_dt: datetime,
-        interval: str = "ONE_DAY",
+        interval: str,
     ) -> list[MarketBar]:
-        if not _is_angel_one_token(instrument.token):
-            raise RuntimeError(
-                f"Angel One candle request skipped for {instrument.symbol}: synthetic/non-numeric token"
-            )
+        """One throttled, rate-limit-aware round-trip to Angel's candle endpoint.
+        Raises RuntimeError on a rate-limit (after bounded backoff) or any other
+        failure — callers must NOT substitute synthetic bars."""
         params = {
             "exchange": instrument.exchange.value,
             "symboltoken": instrument.token,
@@ -66,8 +273,7 @@ class AngelOneHistoricalDataProvider:
         }
         # P3: proactively drop a long-lived session so a server-side token
         # expiry (AG8001 "Invalid Token") is pre-empted rather than hit and
-        # recovered. The re-login path in the loop below still handles an
-        # unexpected expiry; this just avoids the wasted round-trip + error log.
+        # recovered. The re-login path below still handles an unexpected expiry.
         max_age = float(os.getenv("ANGEL_ONE_SESSION_MAX_AGE_SEC", "21600"))  # 6h
         if (
             self._smart_api is not None
@@ -111,6 +317,79 @@ class AngelOneHistoricalDataProvider:
                 f"Angel One candle request failed after re-auth for {instrument.symbol}: {last_exc}"
             ) from last_exc
         raise RuntimeError(f"Angel One candle request failed after re-auth: {last_response}")
+
+    def get_candles(
+        self,
+        instrument: Instrument,
+        from_dt: datetime,
+        to_dt: datetime,
+        interval: str = "ONE_DAY",
+    ) -> list[MarketBar]:
+        if not _is_angel_one_token(instrument.token):
+            raise RuntimeError(
+                f"Angel One candle request skipped for {instrument.symbol}: synthetic/non-numeric token"
+            )
+        # L1: serve a recent identical window from memory before anything else.
+        ttl = self._cache_ttl()
+        cache_key = self._make_cache_key(instrument, interval, from_dt, to_dt, ttl) if ttl > 0 else None
+        if cache_key is not None:
+            cached = self._cache_get(cache_key)
+            if cached is not None:
+                return cached
+
+        # L2: persistent daily store — serve frozen history from disk, fetch
+        # only the moving trailing edge. This is what kills the cold-open burst.
+        if interval in _PERSISTABLE_INTERVALS and self._l2_enabled():
+            bars = self._get_daily_with_l2(instrument, from_dt, to_dt, interval)
+        else:
+            bars = self._fetch_network(instrument, from_dt, to_dt, interval)
+
+        if cache_key is not None and bars:
+            self._cache_put(cache_key, bars)
+        return bars
+
+    def _get_daily_with_l2(
+        self,
+        instrument: Instrument,
+        from_dt: datetime,
+        to_dt: datetime,
+        interval: str,
+    ) -> list[MarketBar]:
+        exchange = instrument.exchange.value
+        token = str(instrument.token)
+        path = self._l2_file(exchange, token, interval)
+        stored, fetched_at = self._l2_load(path, instrument.symbol)
+        from_d, to_d = from_dt.date(), to_dt.date()
+        fresh_sec = self._l2_fresh_sec()
+
+        def _subset(bars: list[MarketBar]) -> list[MarketBar]:
+            return [b for b in bars if from_d <= b.timestamp.date() <= to_d]
+
+        if stored:
+            earliest = stored[0].timestamp.date()
+            latest = stored[-1].timestamp.date()
+            have_deep = earliest <= from_d           # disk reaches far enough back
+            reach_end = latest >= to_d               # disk reaches the requested end
+            fresh = (time.time() - fetched_at) <= fresh_sec
+            if have_deep and reach_end and fresh:
+                return _subset(stored)               # fully served from disk, no network
+            # Decide the SMALLEST network window that fills the gap.
+            if not have_deep:
+                fetch_from = from_dt                 # caller wants deeper history than we hold
+            else:
+                # Re-fetch only from the last stored day forward (captures today's
+                # updated bar and any new sessions) — a 1-2 bar request, not 250.
+                fetch_from = datetime.combine(latest, datetime.min.time())
+        else:
+            fetch_from = from_dt
+
+        fresh_bars = self._fetch_network(instrument, fetch_from, to_dt, interval)
+        merged = _merge_daily(stored, fresh_bars)
+        # We only get here after a real network fetch, so refresh the file (and
+        # its fetched_at stamp) whenever we actually hold bars.
+        if merged:
+            self._l2_store(path, merged, time.time())
+        return _subset(merged)
 
     def _login(self):
         if not self.settings.angel_one_configured:

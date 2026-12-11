@@ -244,6 +244,7 @@ class ShortVolStrategy:
         structure: str = "condor",
         strike_mode: str = "sd_multiple",
         target_delta: float = 0.16,
+        force_entry: bool = False,
     ) -> ShortVolDecision:
         """The full entry decision: signal → strikes → sizing. Pure/deterministic.
 
@@ -278,7 +279,18 @@ class ShortVolStrategy:
         # (all rejected). Found 2026-09-08 investigating why 6 catalogued
         # multi-leg strategies were disabled.
         if is_long_vol:
-            if vrp > self.max_vrp_for_long_vol:
+            # force_entry (the options/commodity CANARY heartbeat) bypasses ONLY
+            # this long-vol VRP edge gate — and ONLY here, for the defined-risk
+            # debit structures (long_straddle/strangle: max loss = premium paid,
+            # no short leg). The canary is an explicit plumbing proof, not an
+            # edge claim: it is labelled '*canary*' and excluded from every ML /
+            # short_vol stat (see runtime._on_fill), so placing one tiny ATM
+            # straddle regardless of VRP never manufactures or pollutes edge.
+            # Every OTHER guard below still runs (spot/vix, positive premium,
+            # risk-budget, and build()'s real-quote + charge-floor checks), so a
+            # forced canary still fails closed on bad data — it only skips the
+            # "is the market paying for vol today?" question.
+            if vrp > self.max_vrp_for_long_vol and not force_entry:
                 return ShortVolDecision(
                     False,
                     f"vrp {vrp:.1f} > max {self.max_vrp_for_long_vol:.1f} for long-vol entry "
@@ -286,6 +298,10 @@ class ShortVolStrategy:
                     vrp,
                 )
         elif vrp < self.min_vrp:
+            # force_entry is deliberately NOT honoured for credit structures:
+            # forcing a condor/spread in a low-VRP regime would SELL cheap
+            # premium (the opposite of a defined-risk-friendly heartbeat), so
+            # the credit VRP floor is always enforced.
             return ShortVolDecision(False, f"vrp {vrp:.1f} < min {self.min_vrp:.1f} (premium not rich)", vrp)
 
         iv = vix / 100.0
@@ -417,10 +433,12 @@ class ShortVolStrategy:
             return ShortVolDecision(
                 False, f"{sizing} size < 1 lot (p_win {win_prob:.2f}, edge too thin)", vrp)
 
-        vrp_summary = (
-            f"VRP {vrp:.1f}<={self.max_vrp_for_long_vol:.1f}" if is_long_vol
-            else f"VRP {vrp:.1f}>={self.min_vrp:.1f}"
-        )
+        if is_long_vol:
+            vrp_summary = f"VRP {vrp:.1f}<={self.max_vrp_for_long_vol:.1f}"
+            if force_entry and vrp > self.max_vrp_for_long_vol:
+                vrp_summary = f"VRP {vrp:.1f} (edge gate bypassed: canary heartbeat)"
+        else:
+            vrp_summary = f"VRP {vrp:.1f}>={self.min_vrp:.1f}"
         return ShortVolDecision(
             True,
             f"{vrp_summary}; {label} x{lots} [{sizing}]",

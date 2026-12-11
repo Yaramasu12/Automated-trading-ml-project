@@ -354,6 +354,35 @@ class DecisionPipeline:
         from pathlib import Path
         return Path(self._CSV_CACHE_DIR) / f"{underlying}__ONE_DAY_pipeline.csv"
 
+    def resolve_candle_instrument(self, underlying: str, today: date):
+        """Resolve an underlying symbol to the Angel One instrument whose token
+        getCandleData actually accepts. Shared by _fetch_bars and the runtime's
+        out-of-band candle-cache warmer so both resolve identically."""
+        try:
+            instrument = self.instrument_master.get(underlying)
+        except Exception:
+            try:
+                # Cash equities live under SYMBOL-EQ in the Angel master
+                instrument = self.instrument_master.get(f"{underlying}-EQ")
+            except Exception:
+                # MCX commodities have neither form — NCDEX reference entries
+                # (e.g. bare "GOLD") are filtered out at instrument-master parse
+                # time (not a supported Exchange), and there is no "-EQ" cash
+                # listing for a commodity either. The only real, ticking
+                # instrument is the current front-month futures contract.
+                # Confirmed 2026-07-28: every MCX underlying hit this exact
+                # "Unknown instrument symbol: X-EQ" failure and fell through to
+                # the synthetic-data path — the same class of bug already fixed
+                # in live_feed_service.py's feed-subscription resolution.
+                instrument = self.instrument_master.select_future(underlying, today)
+        index_override = self._INDEX_CANDLE_TOKENS.get(underlying.upper())
+        if index_override is not None:
+            from trading_platform.domain.enums import Exchange as _Exch
+            instrument = dataclasses.replace(
+                instrument, token=index_override[0], exchange=_Exch(index_override[1])
+            )
+        return instrument
+
     def _load_bars_from_disk(self, underlying: str, today: date) -> list[MarketBar] | None:
         """Return today's cached bars from disk, or None when absent/stale."""
         try:
@@ -433,31 +462,7 @@ class DecisionPipeline:
                     return disk_bars[-min_bars:] if len(disk_bars) > min_bars else list(disk_bars)
                 if time.monotonic() >= self._candle_cooldown_until:
                     try:
-                        try:
-                            instrument = self.instrument_master.get(underlying)
-                        except Exception:
-                            try:
-                                # Cash equities live under SYMBOL-EQ in the Angel master
-                                instrument = self.instrument_master.get(f"{underlying}-EQ")
-                            except Exception:
-                                # MCX commodities have neither form — NCDEX reference
-                                # entries (e.g. bare "GOLD") are filtered out entirely
-                                # at instrument-master parse time (not a supported
-                                # Exchange), and there is no "-EQ" cash listing for a
-                                # commodity either. The only real, ticking instrument
-                                # is the current front-month futures contract.
-                                # Confirmed 2026-07-28: every MCX underlying hit this
-                                # exact "Unknown instrument symbol: X-EQ" failure and
-                                # fell through to the synthetic-data path — the same
-                                # class of bug already fixed in live_feed_service.py's
-                                # feed-subscription resolution.
-                                instrument = self.instrument_master.select_future(underlying, today_ist)
-                        index_override = self._INDEX_CANDLE_TOKENS.get(underlying.upper())
-                        if index_override is not None:
-                            from trading_platform.domain.enums import Exchange as _Exch
-                            instrument = dataclasses.replace(
-                                instrument, token=index_override[0], exchange=_Exch(index_override[1])
-                            )
+                        instrument = self.resolve_candle_instrument(underlying, today_ist)
                         from datetime import datetime as _dt, timedelta as _td
                         # Window sized in CALENDAR days to guarantee >= min_bars
                         # TRADING days (~0.69 trading days/calendar day + slack).

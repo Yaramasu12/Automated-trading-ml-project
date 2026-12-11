@@ -86,5 +86,9 @@ data/historical/
 data/options_chain/
 data/intraday_research/
 
+# L2 persistent Angel One daily-candle cache (angel_one_history.py) — real bars,
+# but a runtime cache that survives restarts; regenerable, never commit
+data/candle_cache/
+
 # Server deployment secrets — only the .example is committed
 deploy/trading.env

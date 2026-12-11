@@ -102,6 +102,31 @@ class LongVolStructureTests(unittest.TestCase):
         self.assertFalse(d.enter)
         self.assertIn("not cheap enough", d.reason)
 
+    def test_force_entry_bypasses_long_vol_vrp_gate_for_canary(self):
+        """The CANARY heartbeat: force_entry=True lets a defined-risk long
+        straddle enter even when VRP is rich (the gate would normally decline),
+        and the reason records that the edge gate was bypassed. Every other
+        invariant still holds — two BUY legs, a debit, max loss = premium."""
+        d = self.s.decide(spot=24000, vix=16.0, closes=_flat_closes(daily_vol=0.006),
+                          capital=1_000_000, lot_size=50, structure="long_straddle",
+                          force_entry=True)
+        self.assertTrue(d.enter, d.reason)
+        self.assertIn("edge gate bypassed", d.reason)
+        self.assertEqual(len(d.legs), 2)
+        self.assertTrue(all(l.side == Side.BUY for l in d.legs))
+        self.assertLess(d.net_credit, 0)                       # a debit was paid
+        self.assertAlmostEqual(d.max_loss, -d.net_credit, places=6)
+
+    def test_force_entry_does_not_bypass_credit_vrp_floor(self):
+        """force_entry must NOT weaken a credit structure: forcing a condor in a
+        low-VRP regime would SELL cheap premium, so the min_vrp floor is still
+        enforced and the condor is declined."""
+        d = self.s.decide(spot=24000, vix=6.0, closes=_flat_closes(daily_vol=0.006),
+                          capital=1_000_000, lot_size=50, structure="condor",
+                          force_entry=True)
+        self.assertFalse(d.enter)
+        self.assertIn("premium not rich", d.reason)
+
     def test_entry_when_premium_cheap(self):
         # realized ~9.5%, VIX 6 -> VRP ~-3.5 <= 0.0 -> enter
         d = self.s.decide(spot=24000, vix=6.0, closes=_flat_closes(daily_vol=0.006),

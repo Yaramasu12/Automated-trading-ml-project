@@ -11,7 +11,13 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timezone
 from typing import Callable
 
-from trading_platform.agent.market_hours import is_entry_allowed, is_mcx_entry_allowed, now_ist
+from trading_platform.agent.market_hours import (
+    is_entry_allowed,
+    is_mcx_entry_allowed,
+    is_mcx_session_live,
+    is_nse_session_live,
+    now_ist,
+)
 from trading_platform.broker import auth_health
 from trading_platform.broker.auth_health import BrokerAuthCircuitOpen
 from trading_platform.data.feed_staleness import FeedStalenessTracker
@@ -405,7 +411,14 @@ class LiveTickFeed:
         self._feed_token: str | None = None
         self._watchdog_thread: threading.Thread | None = None
         # Per-symbol last-tick tracker — answers "did THIS symbol tick recently?"
-        self.staleness_tracker = staleness_tracker or FeedStalenessTracker()
+        # Market-hours-aware: a symbol whose own exchange is shut (e.g. every NSE
+        # name after 15:30 IST while MCX is still live) is reported market_closed,
+        # not stale — so the dashboard doesn't show a wall of false "stale" after
+        # the equity close, and the live-readiness gate isn't failed by a
+        # legitimately-quiet NSE book during an MCX-only evening session.
+        self.staleness_tracker = staleness_tracker or FeedStalenessTracker(
+            market_open_for=self._symbol_market_open,
+        )
         self._max_symbols = getattr(settings, "live_feed_max_symbols", None)
         # Called fresh on every add_subscriptions() to get the CURRENT open
         # positions — symbols in this set always get subscribed even past
@@ -427,6 +440,20 @@ class LiveTickFeed:
                 self._token_map[inst.symbol] = token
                 self._reverse_token_map[token] = inst.symbol
                 self._exchange_map[inst.symbol] = inst.exchange.value
+
+    def _symbol_market_open(self, symbol: str) -> bool:
+        """Is `symbol`'s own exchange session live right now? Used by the
+        staleness tracker to suppress false 'stale' for a shut market. Reads the
+        CURRENT _exchange_map (populated by register_instruments after __init__)
+        so it stays correct as instruments are (re)registered."""
+        exch = (self._exchange_map.get(symbol.upper()) or "").upper()
+        if exch == "MCX":
+            return is_mcx_session_live()
+        if exch in ("NSE", "BSE", "NFO", "BFO"):
+            return is_nse_session_live()
+        # Unknown/unmapped exchange → assume open so staleness is never
+        # suppressed for something we can't classify (fail-open).
+        return True
 
     def add_handler(self, handler: TickHandler) -> None:
         with self._lock:

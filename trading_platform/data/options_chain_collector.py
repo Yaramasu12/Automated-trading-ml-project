@@ -34,6 +34,7 @@ from __future__ import annotations
 import asyncio
 import csv
 import logging
+import os
 import time
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
@@ -572,10 +573,18 @@ class OptionsChainCollector:
                 raise _ChainRateLimited(str(exc)) from exc
         return None
 
-    def capture(self, underlying: str, strikes_each_side: int = 5) -> dict:
+    def capture(self, underlying: str, strikes_each_side: int | None = None) -> dict:
         """Capture and persist one EOD chain snapshot. Best-effort throughout —
         returns a summary dict rather than raising, so a caller in the agent's
-        tick loop can never be broken by a data problem here."""
+        tick loop can never be broken by a data problem here.
+
+        `strikes_each_side` defaults to OPTIONS_CHAIN_STRIKES_EACH_SIDE (5). Each
+        strike costs 2 candle calls (CE+PE), so this directly sizes the per-sweep
+        Angel load; narrowing it shrinks the day-1 cold-cache warm-up. The
+        persistent daily cache (angel_one_history L2) makes day-2+ sweeps serve
+        from disk regardless, so 5 is a safe default for chain richness."""
+        if strikes_each_side is None:
+            strikes_each_side = max(1, int(os.getenv("OPTIONS_CHAIN_STRIKES_EACH_SIDE", "5")))
         today = date.today()
         try:
             expiries = self._rt.instrument_master.expiries(underlying, Segment.OPTIONS)

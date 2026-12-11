@@ -386,9 +386,17 @@ class ShortVolExecutor:
     # ── decision + leg resolution ───────────────────────────────────────────
 
     def build(self, underlying: str = "NIFTY", expiry: date | None = None,
-              structure: str = "condor") -> dict:
+              structure: str = "condor", force_entry: bool = False) -> dict:
         """Compute the full short-vol decision with resolved contracts & prices.
         Does NOT execute. Returns a dict describing what WOULD be traded.
+
+        `force_entry` is the CANARY heartbeat path: it bypasses ONLY the VRP
+        edge gate, and only for the defined-risk long-vol (debit) structures
+        (long_straddle/strangle). Every other guard here still runs — the
+        synthetic-data fallback refusal, no-spot/no-IV refusal, the real-quote
+        requirement, and the debit-vs-charges floor — so a forced canary still
+        fails closed on bad data; it only skips the "is vol priced richly/cheaply
+        enough to have an edge?" question. See runtime.place_options_canary.
 
         Prices every input off the underlying's OWN option chain — its ATM implied
         vol, strike step, price-scaled wing, and option lot size — so the exact
@@ -453,6 +461,7 @@ class ShortVolExecutor:
             # fully defined-risk either way; see decide()'s own docstring.
             strike_mode=os.getenv("SHORTVOL_STRIKE_MODE", "sd_multiple"),
             target_delta=float(os.getenv("SHORTVOL_TARGET_DELTA", "0.16")),
+            force_entry=force_entry,
         )
         out: dict = {
             **base, "vix": round(iv, 2), "vrp": round(decision.vrp, 2),

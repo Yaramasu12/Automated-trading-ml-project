@@ -12,6 +12,7 @@ options path end-to-end. Invariants it must keep:
 from __future__ import annotations
 
 import asyncio
+import os
 import unittest
 from datetime import date, datetime, timezone
 from unittest.mock import AsyncMock, Mock, patch
@@ -74,7 +75,69 @@ class OptionsCanaryTests(unittest.TestCase):
             # 2-lot plan (qty 150) divided back to one lot (75)
             self.assertEqual(leg["quantity"], 75)
 
-    def test_falls_back_to_condor_when_straddle_has_no_legs(self):
+    def test_commodity_canary_labels_order_and_legs(self):
+        """The same path serves MCX commodities: pass strategy_name=
+        'commodity_canary' and the order, every leg and the group_id carry that
+        label (so _on_fill's '*canary*' exclusion keeps it out of ML learning and
+        it is distinguishable from the index canary on the dashboard)."""
+        runtime = TradingRuntime()  # PAPER by default
+        runtime.short_vol_executor = Mock()
+        runtime.short_vol_executor.build = Mock(return_value=_straddle_plan())
+        captured: dict = {}
+
+        async def _fake_submit(payload):
+            captured.update(payload)
+            return {"ok": True}
+
+        runtime.submit_multi_leg = _fake_submit  # type: ignore[assignment]
+
+        out = asyncio.run(runtime.place_options_canary(
+            "CRUDEOILM", strategy_name="commodity_canary", lots=1))
+
+        self.assertTrue(out["submitted"])
+        self.assertEqual(out["underlying"], "CRUDEOILM")
+        self.assertEqual(out["structure"], "long_straddle")
+        self.assertEqual(captured["strategy_name"], "commodity_canary")
+        self.assertTrue(captured["group_id"].startswith("commodity_canary_CRUDEOILM_"))
+        self.assertTrue(captured["legs"])
+        for leg in captured["legs"]:
+            self.assertEqual(leg["strategy_name"], "commodity_canary")
+            self.assertTrue(leg["metadata"]["canary"])
+
+    def test_forced_canary_builds_long_straddle_only(self):
+        """Option A (default, OPTIONS_CANARY_FORCE_ENTRY=true): the canary FORCES
+        a defined-risk long straddle — build() is called exactly once, for
+        long_straddle, with force_entry=True, and a condor is never attempted
+        (even though the straddle's VRP gate would normally decline)."""
+        runtime = TradingRuntime()
+        calls: list[tuple[str, bool]] = []
+
+        def _build(underlying, expiry, structure, force_entry=False):
+            calls.append((structure, force_entry))
+            return _straddle_plan()
+
+        runtime.short_vol_executor = Mock()
+        runtime.short_vol_executor.build = _build
+        captured: dict = {}
+
+        async def _fake_submit(payload):
+            captured.update(payload)
+            return {"ok": True}
+
+        runtime.submit_multi_leg = _fake_submit  # type: ignore[assignment]
+
+        with patch.dict(os.environ, {"OPTIONS_CANARY_FORCE_ENTRY": "true"}):
+            out = asyncio.run(runtime.place_options_canary("NIFTY"))
+
+        self.assertTrue(out["submitted"])
+        self.assertEqual(out["structure"], "long_straddle")
+        self.assertEqual(calls, [("long_straddle", True)])
+        self.assertEqual(captured["strategy_name"], "options_canary")
+
+    def test_falls_back_to_condor_when_straddle_has_no_legs_edge_gated(self):
+        """Option B (OPTIONS_CANARY_FORCE_ENTRY=false): the canary is edge-gated —
+        it tries a long straddle, never forces entry, and falls back to a condor
+        when the straddle can't build in the current regime."""
         runtime = TradingRuntime()
         condor = {"enter": True, "lots": 1, "expiry": "2026-12-11", "vrp": 3.0,
                   "legs": [
@@ -83,17 +146,22 @@ class OptionsCanaryTests(unittest.TestCase):
                       {"symbol": "NIFTY11DEC2625400PE", "side": "BUY", "price": 30.0,
                        "quantity": 75, "is_wing": True},
                   ]}
+        calls: list[tuple[str, bool]] = []
 
-        def _build(underlying, expiry, structure):
+        def _build(underlying, expiry, structure, force_entry=False):
+            calls.append((structure, force_entry))
             return {"enter": False, "legs": []} if structure == "long_straddle" else condor
 
         runtime.short_vol_executor = Mock()
         runtime.short_vol_executor.build = _build
         runtime.submit_multi_leg = AsyncMock(return_value={"ok": True})  # type: ignore[assignment]
 
-        out = asyncio.run(runtime.place_options_canary("NIFTY"))
+        with patch.dict(os.environ, {"OPTIONS_CANARY_FORCE_ENTRY": "false"}):
+            out = asyncio.run(runtime.place_options_canary("NIFTY"))
         self.assertTrue(out["submitted"])
         self.assertEqual(out["structure"], "condor")
+        # edge-gated: force_entry never passed as True
+        self.assertTrue(all(f is False for _, f in calls), calls)
 
     def test_reports_when_nothing_buildable(self):
         runtime = TradingRuntime()
@@ -136,11 +204,15 @@ class OptionsCanaryTests(unittest.TestCase):
                                    _entry_intent("RELIANCE", "test_strategy"))
             await runtime._on_fill(_trade("INFY", "options_canary"),
                                    _entry_intent("INFY", "options_canary"))
+            # Commodity canary uses a different label but must also be excluded.
+            await runtime._on_fill(_trade("TCS", "commodity_canary"),
+                                   _entry_intent("TCS", "commodity_canary"))
 
         asyncio.run(_run())
 
         self.assertIn("RELIANCE", runtime._entry_fill_context)
         self.assertNotIn("INFY", runtime._entry_fill_context)
+        self.assertNotIn("TCS", runtime._entry_fill_context)
 
 
 if __name__ == "__main__":

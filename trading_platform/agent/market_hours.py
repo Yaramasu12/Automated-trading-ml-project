@@ -142,6 +142,15 @@ def is_entry_allowed(dt: datetime | None = None) -> bool:
     return market_status(dt) in ("OPEN",)
 
 
+def is_nse_session_live(dt: datetime | None = None) -> bool:
+    """True whenever NSE/BSE cash + derivatives ticks are expected to flow
+    (09:15–15:30 IST on a trading day) — the FULL session, not the narrower
+    entry window `is_entry_allowed` guards. Feed-staleness uses this so a
+    symbol is judged 'stale' (frozen feed) only when its own market is actually
+    open: after 15:30 a still NSE symbol is EXPECTED, not a broken feed."""
+    return market_status(dt) in ("OPEN", "ENTRY_CUTOFF", "EOD_SQUAREOFF")
+
+
 def is_eod_squareoff(dt: datetime | None = None) -> bool:
     return market_status(dt) == "EOD_SQUAREOFF"
 
@@ -189,6 +198,17 @@ def is_mcx_entry_allowed(dt: datetime | None = None) -> bool:
     if t < _MCX_OPEN:
         return False
     return t < _MCX_ENTRY_CUTOFF
+
+
+def is_mcx_session_live(dt: datetime | None = None) -> bool:
+    """True whenever MCX ticks are expected to flow (09:00–23:30 IST on a
+    trading day) — the FULL session, not the narrower entry window
+    `is_mcx_entry_allowed` guards (which cuts off at 23:25). Feed-staleness
+    uses this so an MCX symbol is judged 'stale' only when MCX is open."""
+    now = dt or now_ist()
+    if not is_trading_day(now.date()):
+        return False
+    return _MCX_OPEN <= now.time() <= _MCX_CLOSE
 
 
 def is_mcx_eod_squareoff(dt: datetime | None = None) -> bool:

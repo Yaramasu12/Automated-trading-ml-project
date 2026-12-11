@@ -139,6 +139,11 @@ class AgentState:
     chain_snapshot_date: date | None = None
     shortvol_entry_date: date | None = None
     canary_date: date | None = None
+    # Per-index options-canary completion: underlying -> date it last fired, so
+    # the heartbeat covers EVERY configured index once a day (options in all
+    # indices) and a transient early-session failure for one index retries later.
+    canary_done_underlyings: dict[str, date] = field(default_factory=dict)
+    commodity_canary_date: date | None = None
     started_at: str | None = None
     activity_log: list[dict] = field(default_factory=list)
     last_shortvol_entry: dict | None = None
@@ -338,8 +343,19 @@ class TradingAgent:
         # Runs at most once per trading day when the entry window is open.
         if equity_open:
             await self._maybe_enter_short_vol(now)
-            await self._maybe_exit_short_vol(now)
             await self._maybe_fire_options_canary(now)
+
+        # MCX commodity options path (session 09:00–23:25 IST). The index
+        # short-vol/canary above are gated on equity hours; commodities trade
+        # far later, so the commodity heartbeat fires on the MCX session instead.
+        if mcx_open:
+            await self._maybe_fire_commodity_canary(now)
+
+        # Exit management for ANY open option structure (index + commodity) runs
+        # once whenever a market is open — find_open_structures() is
+        # underlying-agnostic, so this covers both without double-evaluating.
+        if equity_open or mcx_open:
+            await self._maybe_exit_short_vol(now)
 
         # Main trading cycle — orchestrated (profit-first) path
         await self._orchestrated_scan_and_execute(active_underlyings)
@@ -403,33 +419,118 @@ class TradingAgent:
             "ts": now_ist().isoformat(), "result": result,
         })
 
+    def _options_canary_underlyings(self) -> list[str]:
+        """The indices the options canary covers each day. OPTIONS_CANARY_UNDERLYINGS
+        (CSV) lists them so the heartbeat proves the options path across ALL indices;
+        falls back to the single OPTIONS_CANARY_UNDERLYING for back-compat."""
+        import os as _os
+        raw = _os.getenv("OPTIONS_CANARY_UNDERLYINGS", "").strip()
+        if raw:
+            return [u.strip().upper() for u in raw.split(",") if u.strip()]
+        return [_os.getenv("OPTIONS_CANARY_UNDERLYING", "NIFTY").strip().upper()]
+
     async def _maybe_fire_options_canary(self, now: datetime) -> None:
-        """Once-a-day options-pipeline heartbeat (OPTIONS_CANARY_ENABLED). Places
-        one small, defined-risk index-option structure so the full options path
-        (chain -> multi-leg -> OMS -> fill -> exit -> dashboard) is proven live
-        every trading day. Isolated from the ML learning loop and from short_vol's
-        stats (see runtime.place_options_canary + _on_fill). Not a strategy."""
+        """Once-a-day options-pipeline heartbeat (OPTIONS_CANARY_ENABLED) across
+        EVERY configured index. Places one small, defined-risk long straddle per
+        index per trading day so the full options path (chain -> multi-leg -> OMS
+        -> fill -> exit -> dashboard) is proven live for options in ALL indices.
+        Each index is tracked independently, with a no-stack guard, so a transient
+        early-session failure for one index still retries later today and an index
+        with a structure already open is skipped. Isolated from the ML learning
+        loop and from short_vol's stats (see runtime.place_options_canary +
+        _on_fill). Not a strategy, not edge — a deliberate plumbing test."""
         import os as _os
         if _os.getenv("OPTIONS_CANARY_ENABLED", "false").strip().lower() not in {"1", "true", "yes", "on"}:
             return
-        if self._state.canary_date == now.date():
+        today = now.date()
+        ex = getattr(self._runtime, "short_vol_executor", None)
+        for underlying in self._options_canary_underlyings():
+            if self._state.canary_done_underlyings.get(underlying) == today:
+                continue
+            # No-stack guard: skip if a prior defined-risk structure for this
+            # underlying is still open (e.g. placed manually, or yesterday's that
+            # has not yet expired/closed). Mark done for today so we don't re-check
+            # every cycle; it re-fires once that structure closes on a later day.
+            try:
+                if ex is not None and ex.has_open_condor(underlying):
+                    self._state.canary_done_underlyings[underlying] = today
+                    self._log_activity(
+                        f"OPTIONS CANARY: standing down for {underlying} — a prior "
+                        f"defined-risk structure is still open (no-stack guard)"
+                    )
+                    continue
+            except Exception as exc:
+                logger.warning("options-canary open-position check failed (%s): %s", underlying, exc)
+            try:
+                result = await self._runtime.place_options_canary(underlying)
+            except Exception as exc:
+                logger.warning("options-canary error (%s): %s", underlying, exc)
+                continue
+            # Only mark done once it actually submitted, so a transient
+            # chain-unavailable early in the session can still fire later today.
+            if result.get("submitted"):
+                self._state.canary_done_underlyings[underlying] = today
+                self._log_activity(
+                    f"OPTIONS CANARY: {result.get('structure')} {result.get('underlying')} "
+                    f"submitted ({result.get('lots')} lot) — plumbing heartbeat"
+                )
+            else:
+                self._log_activity(
+                    f"OPTIONS CANARY: {underlying} not placed this cycle — "
+                    f"{result.get('reason', 'unknown')}",
+                    level="error",
+                )
+
+    async def _maybe_fire_commodity_canary(self, now: datetime) -> None:
+        """Once-a-day MCX commodity options heartbeat (COMMODITY_CANARY_ENABLED).
+        The index canary above is gated on equity hours; commodities trade the
+        full MCX session (09:00–23:25 IST), so this fires there instead. Places
+        one small defined-risk commodity-option structure (long straddle: BUY
+        call + BUY put at ATM, max loss = premium paid, NO short leg) so the whole
+        commodity options path (chain -> multi-leg -> OMS -> fill -> exit ->
+        dashboard) is proven live each trading day. Reuses place_options_canary
+        (underlying-agnostic build). Labelled 'commodity_canary' -> excluded from
+        the ML learning loop and from short_vol stats (runtime._on_fill). It is
+        NOT a strategy and NOT edge — a deliberate plumbing test. PAPER only."""
+        import os as _os
+        if _os.getenv("COMMODITY_CANARY_ENABLED", "false").strip().lower() not in {"1", "true", "yes", "on"}:
             return
+        if self._state.commodity_canary_date == now.date():
+            return
+        underlying = _os.getenv("COMMODITY_CANARY_UNDERLYING", "CRUDEOILM").strip().upper()
+        # Never stack on an existing open position for this underlying (e.g. one
+        # placed manually via POST /execution/options-canary earlier today).
+        ex = getattr(self._runtime, "short_vol_executor", None)
         try:
-            result = await self._runtime.place_options_canary()
+            if ex is not None and ex.has_open_condor(underlying):
+                self._state.commodity_canary_date = now.date()
+                self._log_activity(
+                    f"COMMODITY CANARY: standing down for {underlying} — a prior "
+                    f"defined-risk structure is still open (no-stack guard); "
+                    f"plumbing already proven, will re-fire once it closes"
+                )
+                return
         except Exception as exc:
-            logger.warning("options-canary error: %s", exc)
+            logger.warning("commodity-canary open-position check failed: %s", exc)
+        lots = max(1, int(_os.getenv("COMMODITY_CANARY_LOTS", "1")))
+        try:
+            result = await self._runtime.place_options_canary(
+                underlying, strategy_name="commodity_canary", lots=lots,
+            )
+        except Exception as exc:
+            logger.warning("commodity-canary error: %s", exc)
             return
         # Only mark done once it actually submitted, so a transient
         # chain-unavailable early in the session can still fire later today.
         if result.get("submitted"):
-            self._state.canary_date = now.date()
+            self._state.commodity_canary_date = now.date()
             self._log_activity(
-                f"OPTIONS CANARY: {result.get('structure')} {result.get('underlying')} "
-                f"submitted ({result.get('lots')} lot) — plumbing heartbeat"
+                f"COMMODITY CANARY: {result.get('structure')} {result.get('underlying')} "
+                f"submitted ({result.get('lots')} lot) — MCX plumbing heartbeat"
             )
         else:
             self._log_activity(
-                f"OPTIONS CANARY: not placed this cycle — {result.get('reason', 'unknown')}",
+                f"COMMODITY CANARY: not placed this cycle — {result.get('reason', 'unknown')}",
                 level="error",
             )
 

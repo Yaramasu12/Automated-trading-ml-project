@@ -16,7 +16,7 @@ from __future__ import annotations
 import threading
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Iterable
+from typing import Callable, Iterable
 
 
 # Default thresholds. Cash + index typically tick several times per
@@ -34,6 +34,7 @@ class SymbolStaleness:
     age_seconds: float | None  # None when no tick has arrived
     is_warn: bool
     is_stale: bool
+    market_closed: bool = False  # True → symbol's own market is shut, so a still feed is EXPECTED
 
     def to_dict(self) -> dict:
         return {
@@ -42,6 +43,7 @@ class SymbolStaleness:
             "age_seconds": round(self.age_seconds, 2) if self.age_seconds is not None else None,
             "is_warn": self.is_warn,
             "is_stale": self.is_stale,
+            "market_closed": self.market_closed,
         }
 
 
@@ -63,6 +65,7 @@ class FeedStalenessTracker:
         hard_seconds: float = DEFAULT_HARD_THRESHOLD_SECONDS,
         warn_seconds: float = DEFAULT_WARN_THRESHOLD_SECONDS,
         clock=None,
+        market_open_for: Callable[[str], bool] | None = None,
     ) -> None:
         if hard_seconds <= 0:
             raise ValueError("hard_seconds must be > 0")
@@ -73,6 +76,14 @@ class FeedStalenessTracker:
         self._clock = clock or (lambda: datetime.now(timezone.utc))
         self._last_tick: dict[str, datetime] = {}
         self._lock = threading.Lock()
+        # Optional per-symbol "is this symbol's market open right now?" predicate.
+        # When supplied, a symbol whose own market is CLOSED is reported
+        # market_closed (never stale) — a frozen NSE feed after 15:30 IST is
+        # expected, not broken, and must not fail the live-readiness gate during
+        # an MCX-only evening session. FAILS OPEN: if the predicate is absent or
+        # raises, the symbol is treated as open, so a bug can only ever OVER-report
+        # staleness (safe), never silently suppress a genuine frozen-feed alert.
+        self._market_open_for = market_open_for
 
     # ── Recording ────────────────────────────────────────────────────
 
@@ -107,7 +118,21 @@ class FeedStalenessTracker:
             return None
         return (self._clock() - ts).total_seconds()
 
+    def market_open_for(self, symbol: str) -> bool:
+        """Is this symbol's own market open right now? Fails OPEN (True) when no
+        predicate was injected or it raises — see __init__."""
+        if self._market_open_for is None:
+            return True
+        try:
+            return bool(self._market_open_for(symbol.upper()))
+        except Exception:
+            return True
+
     def is_stale(self, symbol: str) -> bool:
+        # A symbol whose own market is closed cannot be "stale" — no ticks are
+        # expected, so a still feed is correct, not frozen.
+        if not self.market_open_for(symbol):
+            return False
         age = self.age_seconds(symbol)
         if age is None:
             return True  # never ticked → stale by default
@@ -116,12 +141,16 @@ class FeedStalenessTracker:
     def status(self, symbol: str) -> SymbolStaleness:
         age = self.age_seconds(symbol)
         ts = self.last_tick_at(symbol)
+        market_open = self.market_open_for(symbol)
         return SymbolStaleness(
             symbol=symbol.upper(),
             last_tick_at=ts,
             age_seconds=age,
-            is_warn=age is not None and age > self.warn_seconds,
-            is_stale=age is None or age > self.hard_seconds,
+            # When the market is closed, suppress both flags: a still feed is
+            # expected. When open, behaviour is exactly as before.
+            is_warn=market_open and age is not None and age > self.warn_seconds,
+            is_stale=market_open and (age is None or age > self.hard_seconds),
+            market_closed=not market_open,
         )
 
     def snapshot(self, symbols: Iterable[str] | None = None) -> dict:
@@ -136,12 +165,16 @@ class FeedStalenessTracker:
         per_symbol = [self.status(s) for s in target]
         stale = [s.symbol for s in per_symbol if s.is_stale]
         warn = [s.symbol for s in per_symbol if s.is_warn and not s.is_stale]
+        # Symbols whose own market is shut right now — reported separately so a
+        # dashboard shows "market closed" rather than a wall of false "stale".
+        closed = [s.symbol for s in per_symbol if s.market_closed]
         return {
             "hard_seconds": self.hard_seconds,
             "warn_seconds": self.warn_seconds,
             "tracked_symbols": len(per_symbol),
             "stale_symbols": stale,
             "warn_symbols": warn,
+            "closed_symbols": closed,
             "per_symbol": [s.to_dict() for s in per_symbol],
         }
 

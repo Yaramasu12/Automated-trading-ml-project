@@ -382,6 +382,60 @@ def test_feed_staleness_gate_passes_when_all_symbols_recent():
     assert gate.reason == "ok"
 
 
+def test_feed_staleness_market_closed_symbol_is_never_stale():
+    """A symbol whose own market is shut must report market_closed, not stale —
+    a frozen NSE feed after 15:30 IST is expected, not broken."""
+    clock, advance = _frozen_clock(datetime(2026, 5, 4, 9, 30, tzinfo=timezone.utc))
+    tracker = FeedStalenessTracker(
+        hard_seconds=15, warn_seconds=60, clock=clock,
+        market_open_for=lambda sym: False,  # market closed for everything
+    )
+    tracker.record("NIFTY")
+    advance(300)  # way past the hard threshold
+    status = tracker.status("NIFTY")
+    assert status.is_stale is False
+    assert status.is_warn is False
+    assert status.market_closed is True
+    assert tracker.is_stale("NIFTY") is False
+
+
+def test_feed_staleness_gate_ignores_closed_market_but_catches_open_stale():
+    """Readiness gate: a stale symbol whose market is CLOSED does not fail the
+    gate, but a stale symbol whose market is OPEN still does."""
+    clock, advance = _frozen_clock(datetime(2026, 5, 4, 9, 30, tzinfo=timezone.utc))
+    open_syms = {"GOLDM"}  # only MCX "open"
+    tracker = FeedStalenessTracker(
+        hard_seconds=15, warn_seconds=60, clock=clock,
+        market_open_for=lambda sym: sym in open_syms,
+    )
+    tracker.record("NIFTY")   # NSE — will go stale but is "closed"
+    tracker.record("GOLDM")   # MCX — "open"
+    advance(20)               # both now past hard threshold
+    # NIFTY stale-but-closed is excluded; GOLDM stale-and-open fails the gate.
+    gate = tracker.gate(["NIFTY", "GOLDM"], feed_running=True)
+    assert not gate.passed
+    assert "GOLDM" in gate.evidence["stale_symbols"]
+    assert "NIFTY" not in gate.evidence["stale_symbols"]
+    # With only the closed NSE symbol, the gate passes (nothing that should be
+    # ticking is frozen).
+    assert tracker.gate(["NIFTY"], feed_running=True).passed
+
+
+def test_feed_staleness_predicate_fails_open():
+    """A raising market-hours predicate must be treated as OPEN (fail-open), so a
+    bug can only ever over-report staleness, never silently suppress a real alert."""
+    clock, advance = _frozen_clock(datetime(2026, 5, 4, 9, 30, tzinfo=timezone.utc))
+    def _boom(sym):
+        raise RuntimeError("predicate bug")
+    tracker = FeedStalenessTracker(
+        hard_seconds=15, warn_seconds=60, clock=clock, market_open_for=_boom,
+    )
+    tracker.record("NIFTY")
+    advance(20)
+    assert tracker.is_stale("NIFTY") is True
+    assert tracker.status("NIFTY").market_closed is False
+
+
 # ──────────────────────────────────────────────────────────────────────
 # InstrumentFreshnessTracker + LiveReadinessAggregator  (5 tests)
 # ──────────────────────────────────────────────────────────────────────

@@ -1219,8 +1219,8 @@ class TradingRuntime:
         # OutcomeFactory never labels it. It still persists, marks-to-market and
         # gets an ExitPlan like any other order, so the full execution path is
         # still exercised — it just never teaches the models anything.
-        if strategy_name.startswith("options_canary"):
-            logger.info("_on_fill: options_canary entry %s — excluded from ML learning loop", symbol)
+        if "canary" in strategy_name:
+            logger.info("_on_fill: %s (canary) entry %s — excluded from ML learning loop", strategy_name, symbol)
         else:
             self._entry_fill_context[symbol] = {
                 "strategy": strategy_name,
@@ -1787,6 +1787,14 @@ class TradingRuntime:
             _aio.create_task(self._periodic_chain_capture_loop())
             if self.settings.enable_chain_capture else None
         )
+        # Patient, out-of-band candle-cache warmer: fills the per-underlying
+        # daily-bar cache in the background so the cold market open never forces
+        # the decision scan to storm Angel's rate-limited candle API (2026-12-11).
+        self._candle_cache_warmer_task = (
+            _aio.create_task(self._candle_cache_warmer_loop())
+            if os.getenv("CANDLE_CACHE_WARM_ENABLED", "true").strip().lower() in {"1", "true", "yes", "on"}
+            else None
+        )
         self.monitor.record_event(
             "async_services_started",
             (
@@ -1826,6 +1834,9 @@ class TradingRuntime:
         reconciliation_task = getattr(self, "_reconciliation_task", None)
         if reconciliation_task is not None:
             reconciliation_task.cancel()
+        warmer_task = getattr(self, "_candle_cache_warmer_task", None)
+        if warmer_task is not None:
+            warmer_task.cancel()
         await self.scheduler.stop()
         await self.exit_manager.stop()
         self.live_feed.stop()
@@ -2324,17 +2335,23 @@ class TradingRuntime:
         )
         return {"rejected": True, "request": request.to_dict()}
 
-    async def place_options_canary(self, underlying: str | None = None) -> dict:
-        """Options-pipeline heartbeat (OPTIONS_CANARY). Places ONE small,
-        defined-risk index-option multi-leg order to prove the whole options path
-        works end-to-end: chain -> multi-leg build -> OMS -> fill -> ExitPlan ->
-        dashboard. Prefers a long straddle (BUY call + BUY put at ATM: max loss =
+    async def place_options_canary(self, underlying: str | None = None,
+                                    strategy_name: str = "options_canary",
+                                    lots: int | None = None) -> dict:
+        """Options-pipeline heartbeat (OPTIONS_CANARY / COMMODITY_CANARY). Places
+        ONE small, defined-risk option multi-leg order to prove the whole options
+        path works end-to-end: chain -> multi-leg build -> OMS -> fill -> ExitPlan
+        -> dashboard. Prefers a long straddle (BUY call + BUY put at ATM: max loss =
         premium paid, NO short leg, no tail risk) and falls back to a condor only
-        if the straddle can't build in the current regime. Fills are labelled
-        'options_canary', which _on_fill excludes from the ML learning loop and
-        which is a different strategy key from 'short_vol_*', so this never
-        pollutes the validated short_vol stats. It is NOT a strategy and NOT edge
-        — a deliberate plumbing test. PAPER only: refused in any other mode."""
+        if the straddle can't build in the current regime. Works for any underlying
+        whose own option chain is listed — index (NIFTY, SENSEX, …) or MCX
+        commodity (CRUDEOILM, …) — because the build path prices off the
+        underlying's own chain/strike-step/lot. Fills are labelled with
+        `strategy_name` (default 'options_canary'; 'commodity_canary' for MCX),
+        and _on_fill excludes any '*canary*' strategy from the ML learning loop,
+        so this never pollutes the validated short_vol stats. It is NOT a strategy
+        and NOT edge — a deliberate plumbing test. PAPER only: refused in any other
+        mode."""
         import asyncio
         import os as _os
         if self.execution_mode != ExecutionMode.PAPER:
@@ -2344,40 +2361,64 @@ class TradingRuntime:
         if ex is None:
             return {"submitted": False, "reason": "short_vol_executor unavailable"}
         underlying = (underlying or _os.getenv("OPTIONS_CANARY_UNDERLYING", "NIFTY")).upper()
-        lots = max(1, int(_os.getenv("OPTIONS_CANARY_LOTS", "1")))
+        if lots is None:
+            lots = int(_os.getenv("OPTIONS_CANARY_LOTS", "1"))
+        lots = max(1, int(lots))
+        # CANARY heartbeat mode (Option A, user-chosen 2026-12-11). By default the
+        # canary FORCES one tiny defined-risk ATM long straddle regardless of the
+        # VRP edge gate, so the options path (chain -> build -> OMS -> fill ->
+        # ExitPlan -> dashboard) is PROVEN live every trading day even when no vol
+        # edge exists. Forced entry is long_straddle ONLY — a pure debit (max loss
+        # = premium paid, no short leg), never a forced credit structure. The fill
+        # is labelled '*canary*' and excluded from every ML / short_vol stat, so
+        # this is a plumbing proof, never an edge claim. Set
+        # OPTIONS_CANARY_FORCE_ENTRY=false for Option B (edge-gated: fires only
+        # when VRP actually permits a trade).
+        force = _os.getenv("OPTIONS_CANARY_FORCE_ENTRY", "true").strip().lower() in {"1", "true", "yes", "on"}
+        structures = ("long_straddle",) if force else ("long_straddle", "condor")
         plan = None
         plan_structure = ""
-        for structure in ("long_straddle", "condor"):
+        build_reasons = []
+        for structure in structures:
             try:
-                built = await asyncio.to_thread(ex.build, underlying, None, structure)
+                built = await asyncio.to_thread(
+                    ex.build, underlying, None, structure,
+                    force and structure == "long_straddle",
+                )
             except Exception as exc:
                 return {"submitted": False, "reason": f"build error ({structure}): {exc}"}
             if built.get("legs"):
                 plan, plan_structure = built, structure
                 break
+            # Surface WHY each structure failed to build (real-quote missing,
+            # strike unresolved, chain too narrow, …) instead of a generic
+            # "chain unavailable" — this opacity is why a stuck canary looked
+            # identical to "no edge" for weeks. With force on, the VRP gate is
+            # no longer a possible reason — only genuine data/chain/cost reasons.
+            build_reasons.append(f"{structure}: {built.get('reason') or 'no legs'}")
         if plan is None:
             return {"submitted": False,
-                    "reason": "no defined-risk option structure buildable right now "
-                              "(option chain unavailable or market closed)"}
+                    "reason": "no defined-risk option structure buildable right now — "
+                              + " | ".join(build_reasons)}
         built_lots = max(1, int(plan.get("lots", 1) or 1))
         exp = plan.get("expiry", "")
-        group_id = f"options_canary_{underlying}_{exp}_{datetime.now(timezone.utc).timestamp():.0f}"
+        group_id = f"{strategy_name}_{underlying}_{exp}_{datetime.now(timezone.utc).timestamp():.0f}"
         legs_payload = []
         for leg in plan["legs"]:
             one_lot_qty = max(1, int(leg["quantity"]) // built_lots)
             legs_payload.append({
                 "symbol": leg["symbol"], "side": leg["side"], "price": leg["price"],
                 "quantity": one_lot_qty * lots,
-                "strategy_name": "options_canary",
+                "strategy_name": strategy_name,
                 "product_type": "CARRYFORWARD",
                 "metadata": {"canary": True, "structure": plan_structure,
                              "expiry": exp, "is_wing": leg.get("is_wing", False)},
             })
         result = await self.submit_multi_leg({
-            "legs": legs_payload, "strategy_name": "options_canary", "group_id": group_id,
+            "legs": legs_payload, "strategy_name": strategy_name, "group_id": group_id,
         })
-        logger.info("OPTIONS_CANARY: submitted %s %s (%d legs, %d lot[s])",
-                    plan_structure, underlying, len(legs_payload), lots)
+        logger.info("%s: submitted %s %s (%d legs, %d lot[s])",
+                    strategy_name.upper(), plan_structure, underlying, len(legs_payload), lots)
         return {"submitted": True, "structure": plan_structure, "underlying": underlying,
                 "lots": lots, "expiry": exp, "plan": plan, "execution": result}
 
@@ -3743,6 +3784,119 @@ class TradingRuntime:
                 break
             except Exception as exc:
                 note_swallowed("periodic_chain_capture", exc)
+
+    def _warm_candle_cache_once(self) -> dict:
+        """One patient pass of the candle-cache warmer: land the FIRST daily-bar
+        fetch for each scan underlying so the decision path serves it from cache
+        all day. Best-effort and trip-tolerant — never raises, spaces calls out,
+        skips what is already warm.
+
+        CRITICAL (2026-12-11): this fetches via angel_one_history.get_candles
+        DIRECTLY — which has its own throttle + L2 store + bounded backoff, but
+        NOT the decision pipeline's 60s GLOBAL candle cooldown — and then primes
+        the pipeline's own in-memory + disk cache. That is the whole point: a
+        rate-limit while warming must NOT poison the latency-sensitive decision
+        scan (reusing pipeline._fetch_bars did exactly that — it shares the
+        cooldown + lock — which is why the first warmer attempt did nothing).
+        The pipeline checks its in-memory/disk cache BEFORE the cooldown gate, so
+        once primed it serves instantly and never touches Angel again that day."""
+        import os as _os
+        import time as _time
+        from datetime import datetime as _dt, timedelta as _td
+
+        from trading_platform.agent.market_hours import now_ist as _now_ist
+
+        pipeline = getattr(self, "decision_pipeline", None)
+        history = getattr(self, "angel_one_history", None)
+        if pipeline is None or history is None or getattr(pipeline, "history_provider", None) is None:
+            return {"warmed": 0, "failed": 0, "total": 0, "skipped": "no history provider"}
+        raw = _os.getenv("AGENT_SCAN_UNDERLYINGS", "").strip()
+        if raw:
+            underlyings = [u.strip().upper() for u in raw.split(",") if u.strip()]
+        else:
+            underlyings = list(self.settings.chain_capture_underlyings)
+        spacing = float(_os.getenv("CANDLE_CACHE_WARM_SPACING_SECONDS", "3"))
+        lookback_days = max(1, int(_os.getenv("CANDLE_CACHE_WARM_LOOKBACK_DAYS", "300")))
+        min_bars = int(getattr(pipeline, "_MIN_FEATURE_BARS", 60))
+        today = _now_ist().date()
+        fetch_start = today - _td(days=int(lookback_days * 1.8) + 12)
+        from_dt = _dt.combine(fetch_start, _dt.min.time())
+        to_dt = _dt.combine(today, _dt.max.time().replace(microsecond=0))
+        lock = getattr(pipeline, "_real_bars_lock", None)
+        cache = getattr(pipeline, "_real_bars_cache", None)
+        warmed = failed = skipped = 0
+        for underlying in underlyings:
+            # Already warm today? Nothing to do — the warmer only lands the first fetch.
+            if cache is not None:
+                have = cache.get(underlying)
+                if have is not None and have[0] == today and len(have[1]) >= min_bars:
+                    skipped += 1
+                    continue
+            try:
+                inst = pipeline.resolve_candle_instrument(underlying, today)
+                bars = history.get_candles(inst, from_dt, to_dt, "ONE_DAY")
+                if bars and len(bars) >= min_bars:
+                    if lock is not None and cache is not None:
+                        with lock:
+                            cache[underlying] = (today, list(bars))
+                            try:
+                                pipeline._save_bars_to_disk(underlying, bars)
+                                pipeline._last_fetch_synthetic[underlying] = False
+                            except Exception as exc:
+                                note_swallowed("candle_cache_warmer.persist", exc)
+                    warmed += 1
+                else:
+                    failed += 1
+            except Exception as exc:
+                failed += 1
+                note_swallowed(f"candle_cache_warmer.{underlying}", exc)
+            _time.sleep(spacing)
+        logger.info(
+            "candle cache warmer: %d warmed, %d already warm, %d not yet (of %d underlyings)",
+            warmed, skipped, failed, len(underlyings),
+        )
+        return {"warmed": warmed, "skipped": skipped, "failed": failed, "total": len(underlyings)}
+
+    async def _candle_cache_warmer_loop(self) -> None:
+        """Patient, out-of-band candle-cache warmer (see _warm_candle_cache_once).
+
+        Why this exists (2026-12-11): at the cold market open the scan universe
+        needs ~17 underlyings' daily bars freshly from Angel's rate-limited
+        candle API. The decision pipeline fetches them inline, but a single
+        rate-limit trips its 60s GLOBAL candle cooldown, which poisons the rest
+        of that scan's fetches — so the caches warm only a few instruments per
+        scan and take hours to converge, tripping the whole time (observed
+        2026-12-11: +5 cached instruments in 15 min). This loop warms them
+        patiently in the background, decoupled from the latency-sensitive scan,
+        so within a few minutes every underlying is cached and every scan
+        thereafter serves from cache and stops hitting Angel. The persistent
+        stores keep it warm across restarts; this just makes the initial /
+        new-day fill graceful instead of a self-inflicted rate-limit storm."""
+        import asyncio as _aio
+
+        from trading_platform.agent.market_hours import (
+            is_mcx_entry_allowed,
+            is_market_open,
+            now_ist,
+        )
+
+        interval = float(os.getenv("CANDLE_CACHE_WARM_INTERVAL_SECONDS", "180"))
+        first = True
+        while True:
+            try:
+                if not first:
+                    await _aio.sleep(interval)
+                first = False
+                now = now_ist()
+                # Warm whenever any market we trade is open (equities or MCX);
+                # off-hours there is nothing to serve and Angel calls are waste.
+                if not (is_market_open(now) or is_mcx_entry_allowed(now)):
+                    continue
+                await _aio.to_thread(self._warm_candle_cache_once)
+            except _aio.CancelledError:
+                break
+            except Exception as exc:
+                note_swallowed("candle_cache_warmer_loop", exc)
 
     # Passes to skip after a rate-limited/failed chain-capture sweep.
     _CHAIN_CAPTURE_COOLDOWN_PASSES = 3

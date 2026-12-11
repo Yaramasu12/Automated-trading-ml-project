@@ -55,7 +55,10 @@ services:
       - AGENT_DIRECTIONAL_ENABLED=false
       # Scan universe still used by short-vol (indices) + canary; the large-caps
       # only matter when directional is on.
-      - AGENT_SCAN_UNDERLYINGS=NIFTY,BANKNIFTY,FINNIFTY,SENSEX,RELIANCE,TCS,INFY,HDFCBANK,ICICIBANK,SBIN,KOTAKBANK,AXISBANK,MARUTI,SUNPHARMA,BHARTIARTL,BAJFINANCE
+      # CRUDEOILM (MCX mini crude, lot 10) added so the MCX commodity session
+      # (09:00–23:25 IST) is active and the feed subscribes it — enables the
+      # commodity canary in note (7). It is partitioned as a commodity underlying.
+      - AGENT_SCAN_UNDERLYINGS=NIFTY,BANKNIFTY,FINNIFTY,SENSEX,RELIANCE,TCS,INFY,HDFCBANK,ICICIBANK,SBIN,KOTAKBANK,AXISBANK,MARUTI,SUNPHARMA,BHARTIARTL,BAJFINANCE,CRUDEOILM
       # --- directional-paper edge-gate relaxation (see note 3); DORMANT while
       # --- AGENT_DIRECTIONAL_ENABLED=false (these only gate the directional path) ---
       # Lift the advisory neural uncertainty veto (coin-flip model always ~0.97).
@@ -102,12 +105,108 @@ services:
       # restoring SHORTVOL_STRUCTURES=condor. PAPER only; LIVE untouched.
       - SHORTVOL_STRUCTURES=condor,long_straddle
       # --- (5) OPTIONS CANARY (2026-12-07): a once-a-day plumbing heartbeat that
-      # places ONE small defined-risk index-option structure (long straddle; falls
-      # back to condor) so the full options path is proven live every trading day,
-      # independent of any strategy. Labelled 'options_canary' -> EXCLUDED from the
-      # ML learning loop and from short_vol stats (runtime.place_options_canary +
-      # _on_fill). PAPER only (runtime refuses any other mode). Also triggerable on
-      # demand: POST /execution/options-canary. Disable with OPTIONS_CANARY_ENABLED=false.
+      # places ONE small defined-risk index-option structure (long straddle) so the
+      # full options path (chain -> build -> OMS -> fill -> ExitPlan -> dashboard) is
+      # proven live every trading day, independent of any strategy. Labelled
+      # 'options_canary' -> EXCLUDED from the ML learning loop and from short_vol
+      # stats (runtime.place_options_canary + _on_fill). PAPER only (runtime refuses
+      # any other mode). Also triggerable on demand: POST /execution/options-canary.
+      # Disable with OPTIONS_CANARY_ENABLED=false.
       - OPTIONS_CANARY_ENABLED=true
       - OPTIONS_CANARY_UNDERLYING=NIFTY
+      # OPTIONS IN ALL INDICES (2026-12-11): the canary fires one defined-risk
+      # long straddle per index per day across this whole list, so the options
+      # path is proven live for every index, not just NIFTY. Each index is
+      # tracked independently with a no-stack guard.
+      - OPTIONS_CANARY_UNDERLYINGS=NIFTY,BANKNIFTY,FINNIFTY,SENSEX
       - OPTIONS_CANARY_LOTS=1
+      # OPTION A (user-chosen 2026-12-11): make the canary a TRUE daily heartbeat.
+      # force_entry=true -> it places one tiny defined-risk ATM long straddle (pure
+      # debit, max loss = premium paid, NO short leg) REGARDLESS of the VRP edge
+      # gate, so options visibly flow across indices every trading day even when no
+      # vol edge exists. This bypasses ONLY the edge gate: synthetic-data refusal,
+      # the real-quote requirement and the debit-vs-charges floor all still apply,
+      # so it still fails closed on bad data and never manufactures or pollutes edge
+      # (it is a labelled plumbing proof, not a strategy). Set to false for Option B
+      # (edge-gated: fires only when VRP actually permits a trade).
+      - OPTIONS_CANARY_FORCE_ENTRY=true
+      # --- (6) APPLICATION-WIDE ANGEL ONE CANDLE CACHE (2026-12-09). ROOT CAUSE of
+      # "nothing traded, only RELIANCE" on 2026-12-09: Angel One rate-limited the
+      # candle endpoint ALL session (36 rate-limit sweeps, 22 connect-timeouts), so
+      # the options-chain collector, the canary's price fallback and short-vol could
+      # never assemble a chain -> OPTIONS CANARY "chain unavailable" every cycle, zero
+      # options placed across every index. getCandleData is the ONE rate-limited REST
+      # artery every instrument type shares (indices, equities, options, futures,
+      # commodities), so a short-TTL RESULT cache in AngelOneHistoricalDataProvider
+      # collapses the storm (dashboard /short-vol/preview polling + multi-underlying
+      # scans + chain collector repeatedly re-fetching the same windows) to ONE
+      # network call per instrument-window per TTL. TTL seconds; 0 disables. Only
+      # successful non-empty results are cached — a rate-limit/outage is never frozen
+      # in as "no data". Default (code) is 90; set explicitly here for visibility.
+      - ANGEL_ONE_CANDLE_CACHE_TTL=90
+      # --- (6b) TWO-TIER CANDLE CACHE + PER-MINUTE CEILING (2026-12-10). The TTL
+      # cache above (L1) collapses REPEAT windows but cannot pre-fill the cold
+      # market-OPEN burst — hundreds of DISTINCT first-time daily windows
+      # (17 underlyings + 4 index chains x ~22 strikes + 246-day IV-rank history)
+      # that still tripped Angel's PER-MINUTE candle budget every scan at 09:15
+      # (re-observed 2026-12-10: options chain cut off 2/22 strikes, zero options
+      # placed). Two durable fixes:
+      #   * L2 PERSISTENT DAILY STORE — daily history is immutable, so it is
+      #     written to disk (data/candle_cache/, on the shared ./data mount, so it
+      #     survives restarts AND spans days) and each request serves the frozen
+      #     history from disk, fetching ONLY today's trailing bar. Day-2+ cold open
+      #     drops from ~100 x 250-bar fetches to ~100 x 1-bar fetches. Stores/serves
+      #     REAL Angel bars only — a required trailing fetch that is rate-limited
+      #     still fails closed (never synthetic). FRESH_SEC bounds trailing staleness.
+      #   * PER-MINUTE token bucket — a hard ceiling under Angel's historical-API
+      #     per-minute cap, so an over-budget burst WAITS instead of tripping.
+      - ANGEL_ONE_DAILY_CACHE_ENABLED=true
+      # FRESH_SEC is the lever that cuts request COUNT, not just size. Angel
+      # rate-limits by number of requests; with FRESH_SEC below the ~300s scan
+      # cadence EVERY instrument re-fetched EVERY scan and still tripped the open
+      # (observed 2026-12-11: 8 trips, 22/105 cached). A daily bar does not need
+      # sub-minute freshness (realized-vol/IV-rank use completed days; live entry
+      # pricing uses the live tick, not this fallback), so serve today's bar from
+      # disk for 30 min -> scans in between make ZERO candle calls.
+      - ANGEL_ONE_DAILY_CACHE_FRESH_SEC=1800
+      # Conservative governors for the one-time cold fill + the twice-a-session
+      # refresh waves. We tripped at ~1.7 req/s earlier, so hold ~1 req/s and cap
+      # the minute well under that. With FRESH_SEC above doing the heavy lifting,
+      # sustained pressure is low; these just keep the bursts safe.
+      - ANGEL_ONE_CANDLE_MAX_PER_MIN=50
+      - ANGEL_ONE_CANDLE_MIN_INTERVAL=1.0
+      # --- (6c) PATIENT OUT-OF-BAND CACHE WARMER (2026-12-11). The caches above
+      # only help once an instrument has been fetched ONCE. At the cold open the
+      # decision scan must land that first fetch for ~17 underlyings, but a single
+      # rate-limit trips the pipeline's 60s GLOBAL candle cooldown, poisoning the
+      # rest of that scan — so the caches warmed only a few instruments per scan
+      # and took hours to converge, tripping all the while (+5 cached in 15 min
+      # observed 2026-12-11). This background warmer fills the per-underlying
+      # daily-bar cache ONE at a time, decoupled from the scan, so within minutes
+      # every underlying is cached and every scan thereafter serves from disk and
+      # stops hitting Angel. One success/underlying/day is enough (daily bars are
+      # immutable); persistent across restarts.
+      - CANDLE_CACHE_WARM_ENABLED=true
+      - CANDLE_CACHE_WARM_INTERVAL_SECONDS=180
+      - CANDLE_CACHE_WARM_SPACING_SECONDS=3
+      - CANDLE_CACHE_WARM_LOOKBACK_DAYS=300
+      # Per-sweep chain width (each strike = 2 candle calls CE+PE). 5 each side
+      # (default) is fine now L2 serves day-2+ from disk; lower it to shrink the
+      # day-1 warm-up if ever needed.
+      - OPTIONS_CHAIN_STRIKES_EACH_SIDE=5
+      # --- (7) MCX COMMODITY OPTIONS CANARY (2026-12-09). The index canary (5)
+      # only fires in equity hours (09:15–15:20); commodities trade the full MCX
+      # session (09:00–23:25 IST). This fires ONE small defined-risk commodity
+      # long straddle per MCX day (BUY call+put at ATM: max loss = premium paid,
+      # NO naked leg, passes block_naked_option_selling) so the commodity options
+      # path is proven live end-to-end every trading day — proven working
+      # 2026-12-09 on CRUDEOILM (filled a 7650 straddle in PAPER). CRUDEOILM =
+      # mini crude, lot 10 = smallest notional. Labelled 'commodity_canary' ->
+      # EXCLUDED from ML learning + short_vol stats (_on_fill excludes any
+      # '*canary*'). NOT a strategy, NOT an edge claim — a plumbing heartbeat,
+      # like the index canary. Also triggerable on demand: POST
+      # /execution/options-canary {"underlying":"CRUDEOILM"}. Disable with
+      # COMMODITY_CANARY_ENABLED=false. PAPER only (runtime refuses other modes).
+      - COMMODITY_CANARY_ENABLED=true
+      - COMMODITY_CANARY_UNDERLYING=CRUDEOILM
+      - COMMODITY_CANARY_LOTS=1
