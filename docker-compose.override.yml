@@ -238,6 +238,8 @@ services:
       # services via docker-compose.yml's ${INITIAL_CAPITAL} interpolation; set
       # here explicitly too so the committed intent is unambiguous.
       - INITIAL_CAPITAL=3000000
+      - PAPER_EQUITY_DEPOSIT_AT=2026-12-11T15:33:22.655662+00:00
+      - PAPER_EQUITY_DEPOSIT_AMOUNT=2000000
       # --- (9) CHAIN CAPTURE — all indices + starvation fix (2026-12-11).
       # The forward chain-capture job (per-underlying ATM IV history for research
       # + the edge gate's trailing-60d premium) covered only the code default

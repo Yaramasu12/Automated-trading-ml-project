@@ -184,7 +184,7 @@ function FillsTable({ trades }: { trades: Trade[] }) {
   }
 
   const rows = trades.map(t => ({
-    ts:       <span className="text-xs text-ink-faint font-mono">{fmtDateTime(t.timestamp)}</span>,
+    ts:       <span className="text-xs text-ink-faint font-mono">{fmtDateTime(t.timestamp ?? t.ts)}</span>,
     symbol:   <span className="font-mono text-brand-blue text-xs">{t.symbol}</span>,
     side:     <SideBadge side={t.side} />,
     quantity: <span className="font-mono text-xs">{t.quantity}</span>,

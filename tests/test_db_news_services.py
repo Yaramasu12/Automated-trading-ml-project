@@ -11,7 +11,12 @@ class _DB:
     def summary(self): return {"ok": True}
     def trades(self, symbol=None, execution_mode=None, limit=100): return [1, 2]
     def equity_curve(self, execution_mode=None, limit=200): return [1]
-    def daily_pnl_history(self, limit=30): return [1, 2, 3]
+    def daily_pnl_history(self, limit=30):
+        return [
+            {"trade_date": "2026-12-10", "realized_pnl": 100.0, "ending_equity": 1_000_100},
+            {"trade_date": "2026-12-11", "realized_pnl": 95.0, "ending_equity": 1_000_095},
+            {"trade_date": "2026-12-14", "realized_pnl": 105.0, "ending_equity": 3_000_105},
+        ][-limit:]
     def recent_risk_events(self, limit=50): return []
 
 
@@ -22,6 +27,15 @@ def test_db_query_service_wrappers():
     assert svc.db_equity_curve()["count"] == 1
     assert svc.db_daily_pnl()["count"] == 3
     assert svc.db_risk_events() == {"count": 0, "events": []}
+
+
+def test_daily_pnl_preserves_recorded_equity_and_normalizes_predeposit_rows():
+    svc = DbQueryService(db=_DB(), paper_deposit_at="2026-12-11T15:33:22+00:00", paper_deposit_amount=2_000_000)
+    rows = svc.db_daily_pnl(execution_mode="PAPER", limit=2)["history"]
+    assert [row["session_realized_pnl"] for row in rows] == [-5, 10]
+    assert [row["ending_equity"] for row in rows] == [1_000_095, 3_000_105]
+    assert [row["capital_adjusted_ending_equity"] for row in rows] == [3_000_095, 3_000_105]
+    assert "capital_adjusted_ending_equity" not in svc.db_daily_pnl(execution_mode="LIVE")["history"][0]
 
 
 class _Analysis:

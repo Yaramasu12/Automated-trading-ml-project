@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import collections
 import json
 import logging
@@ -593,7 +594,12 @@ class TradingRuntime:
             garch_forecaster=self.garch_forecaster,
             synthetic_data=self.synthetic_data,
         )
-        self._db_query_service = DbQueryService(db=self.db)
+        self._db_query_service = DbQueryService(
+            db=self.db,
+            paper_deposit_at=os.getenv("PAPER_EQUITY_DEPOSIT_AT", ""),
+            paper_deposit_amount=float(os.getenv("PAPER_EQUITY_DEPOSIT_AMOUNT", "0")),
+        )
+        self._options_canary_lock = asyncio.Lock()
         self._news_service = NewsService(
             news_intelligence=self.news_intelligence,
             event_risk=self.event_risk,
@@ -1179,15 +1185,28 @@ class TradingRuntime:
             # exit plan (audit fix H1 — emitting an exit order is not being flat).
             exit_trigger = intent.signal.metadata.get("exit_trigger")
             exit_plan_id = intent.signal.metadata.get("exit_plan_id")
-            self.exit_manager.on_exit_fill(symbol, plan_id=exit_plan_id, trigger=exit_trigger)
             try:
-                if exit_trigger == "PARTIAL_TARGET" and self.exit_manager.active_plan_count:
-                    # Half booked, remainder still protected: persist the reduced plan.
-                    for live_plan in self.exit_manager.active_plans():
-                        if live_plan.get("symbol") == symbol:
-                            self.db.save_exit_plan(live_plan, execution_mode=exec_mode)
-                else:
+                position = self.portfolio.positions.get(symbol)
+                if position is None or not position.quantity:
+                    self.exit_manager.on_exit_fill(
+                        symbol, trigger=None if exit_trigger == "PARTIAL_TARGET" else exit_trigger,
+                    )
                     self.db.delete_exit_plans_for_symbol(symbol, execution_mode=exec_mode)
+                else:
+                    previous_plans = {
+                        plan["plan_id"]: plan for plan in self.exit_manager.active_plans()
+                        if plan["symbol"] == symbol
+                    }
+                    self.exit_manager.on_exit_fill(
+                        symbol, plan_id=exit_plan_id, trigger=exit_trigger, filled_quantity=trade.quantity,
+                    )
+                    for plan in self.exit_manager.active_plans():
+                        if plan["symbol"] == symbol:
+                            previous = previous_plans.pop(plan["plan_id"], None)
+                            if previous is None or previous["quantity"] != plan["quantity"]:
+                                self.db.save_exit_plan(plan, execution_mode=exec_mode)
+                    for plan_id in previous_plans:
+                        self.db.delete_exit_plan(plan_id)
             except Exception as exc:
                 note_swallowed("on_fill.delete_exit_plans", exc)
 
@@ -1589,8 +1608,8 @@ class TradingRuntime:
         """Best-effort MARKED (not cost-basis) equity, using the same price
         chain /portfolio/positions relies on (live tick -> theoretical
         Black-Scholes -> ExitManager's sticky last-known -> entry price).
-        Used only for the session-start baseline (see
-        _establish_session_baseline) — falls back to entry price per
+        Used for the session-start baseline and the equity value in target
+        progress. Falls back to entry price per
         position when nothing better is available (e.g. pre-market, no
         feed yet), which degrades to cost-basis equity in the worst case,
         never worse than the old behavior."""
@@ -2352,17 +2371,21 @@ class TradingRuntime:
         so this never pollutes the validated short_vol stats. It is NOT a strategy
         and NOT edge — a deliberate plumbing test. PAPER only: refused in any other
         mode."""
-        import asyncio
-        import os as _os
+        underlying = (underlying or os.getenv("OPTIONS_CANARY_UNDERLYING", "NIFTY")).strip().upper()
+        async with self._options_canary_lock:
+            return await self._place_options_canary(underlying, strategy_name, lots)
+
+    async def _place_options_canary(self, underlying: str, strategy_name: str, lots: int | None) -> dict:
         if self.execution_mode != ExecutionMode.PAPER:
             return {"submitted": False,
                     "reason": f"options canary is PAPER-only; refused in {self.execution_mode.value} mode"}
         ex = getattr(self, "short_vol_executor", None)
         if ex is None:
             return {"submitted": False, "reason": "short_vol_executor unavailable"}
-        underlying = (underlying or _os.getenv("OPTIONS_CANARY_UNDERLYING", "NIFTY")).upper()
+        if ex.has_open_condor(underlying):
+            return {"submitted": False, "reason": "An option position is already open", "underlying": underlying}
         if lots is None:
-            lots = int(_os.getenv("OPTIONS_CANARY_LOTS", "1"))
+            lots = int(os.getenv("OPTIONS_CANARY_LOTS", "1"))
         lots = max(1, int(lots))
         # CANARY heartbeat mode (Option A, user-chosen 2026-12-11). By default the
         # canary FORCES one tiny defined-risk ATM long straddle regardless of the
@@ -2374,7 +2397,7 @@ class TradingRuntime:
         # this is a plumbing proof, never an edge claim. Set
         # OPTIONS_CANARY_FORCE_ENTRY=false for Option B (edge-gated: fires only
         # when VRP actually permits a trade).
-        force = _os.getenv("OPTIONS_CANARY_FORCE_ENTRY", "true").strip().lower() in {"1", "true", "yes", "on"}
+        force = os.getenv("OPTIONS_CANARY_FORCE_ENTRY", "true").strip().lower() in {"1", "true", "yes", "on"}
         structures = ("long_straddle",) if force else ("long_straddle", "condor")
         plan = None
         plan_structure = ""
@@ -2417,6 +2440,9 @@ class TradingRuntime:
         result = await self.submit_multi_leg({
             "legs": legs_payload, "strategy_name": strategy_name, "group_id": group_id,
         })
+        if not result.get("multi_leg_order", {}).get("all_filled"):
+            return {"submitted": False, "reason": "Canary did not fill all legs",
+                    "underlying": underlying, "execution": result}
         logger.info("%s: submitted %s %s (%d legs, %d lot[s])",
                     strategy_name.upper(), plan_structure, underlying, len(legs_payload), lots)
         return {"submitted": True, "structure": plan_structure, "underlying": underlying,
@@ -4472,14 +4498,16 @@ class TradingRuntime:
         payload = payload or {}
         start_raw = payload.get("start_date", "2026-01-01")
         as_of_raw = payload.get("as_of", now_ist().date().isoformat())
+        current_equity = float(payload["current_equity"]) if "current_equity" in payload else self._marked_equity_now()
         progress = self.target_tracker.evaluate(
             start_date=date.fromisoformat(start_raw),
             as_of=date.fromisoformat(as_of_raw),
             start_capital=float(payload.get("start_capital", self.settings.initial_capital)),
-            current_equity=float(payload.get("current_equity", self.portfolio.equity)),
+            current_equity=current_equity,
             drawdown=float(payload.get("drawdown", 0.0)),
             profit_factor=float(payload.get("profit_factor", 1.0)),
             sharpe=float(payload.get("sharpe", 0.0)),
+            realized_pnl=self.portfolio.realized_pnl,
         )
         return asdict(progress)
 
@@ -4852,7 +4880,7 @@ class TradingRuntime:
         return self._db_query_service.db_equity_curve(execution_mode=execution_mode, limit=limit)
 
     def db_daily_pnl(self, limit: int = 30) -> dict:
-        return self._db_query_service.db_daily_pnl(limit=limit)
+        return self._db_query_service.db_daily_pnl(limit=limit, execution_mode=self.execution_mode.value)
 
     def db_risk_events(self, limit: int = 50) -> dict:
         return self._db_query_service.db_risk_events(limit=limit)

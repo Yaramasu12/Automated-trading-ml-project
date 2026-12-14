@@ -14,7 +14,7 @@ pip install -r requirements.txt -c constraints.lock
 python -m pytest tests/ -q
 python -m pytest tests/test_runtime.py -q                 # one file
 python -m pytest tests/ -q -k "kill_switch"               # by keyword
-python -m unittest discover -s tests                      # exact CI invocation
+python -m unittest discover -s tests -t .                 # loads tests/__init__.py isolation
 
 # Run the API (port 8000)
 uvicorn trading_platform.api.app:app --reload

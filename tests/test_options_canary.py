@@ -59,12 +59,13 @@ class OptionsCanaryTests(unittest.TestCase):
         # canary tests deterministic regardless of ordering.
         runtime.set_execution_mode("PAPER")
         runtime.short_vol_executor = Mock()
+        runtime.short_vol_executor.has_open_condor.return_value = False
         runtime.short_vol_executor.build = Mock(return_value=_straddle_plan())
         captured: dict = {}
 
         async def _fake_submit(payload):
             captured.update(payload)
-            return {"ok": True}
+            return {"multi_leg_order": {"all_filled": True}}
 
         runtime.submit_multi_leg = _fake_submit  # type: ignore[assignment]
 
@@ -94,12 +95,13 @@ class OptionsCanaryTests(unittest.TestCase):
         # canary tests deterministic regardless of ordering.
         runtime.set_execution_mode("PAPER")
         runtime.short_vol_executor = Mock()
+        runtime.short_vol_executor.has_open_condor.return_value = False
         runtime.short_vol_executor.build = Mock(return_value=_straddle_plan())
         captured: dict = {}
 
         async def _fake_submit(payload):
             captured.update(payload)
-            return {"ok": True}
+            return {"multi_leg_order": {"all_filled": True}}
 
         runtime.submit_multi_leg = _fake_submit  # type: ignore[assignment]
 
@@ -130,12 +132,13 @@ class OptionsCanaryTests(unittest.TestCase):
             return _straddle_plan()
 
         runtime.short_vol_executor = Mock()
+        runtime.short_vol_executor.has_open_condor.return_value = False
         runtime.short_vol_executor.build = _build
         captured: dict = {}
 
         async def _fake_submit(payload):
             captured.update(payload)
-            return {"ok": True}
+            return {"multi_leg_order": {"all_filled": True}}
 
         runtime.submit_multi_leg = _fake_submit  # type: ignore[assignment]
 
@@ -167,8 +170,9 @@ class OptionsCanaryTests(unittest.TestCase):
             return {"enter": False, "legs": []} if structure == "long_straddle" else condor
 
         runtime.short_vol_executor = Mock()
+        runtime.short_vol_executor.has_open_condor.return_value = False
         runtime.short_vol_executor.build = _build
-        runtime.submit_multi_leg = AsyncMock(return_value={"ok": True})  # type: ignore[assignment]
+        runtime.submit_multi_leg = AsyncMock(return_value={"multi_leg_order": {"all_filled": True}})
 
         with patch.dict(os.environ, {"OPTIONS_CANARY_FORCE_ENTRY": "false"}):
             out = asyncio.run(runtime.place_options_canary("NIFTY"))
@@ -177,9 +181,35 @@ class OptionsCanaryTests(unittest.TestCase):
         # edge-gated: force_entry never passed as True
         self.assertTrue(all(f is False for _, f in calls), calls)
 
+    def test_concurrent_submissions_cannot_stack_and_failed_legs_are_reported(self):
+        runtime = TradingRuntime()
+        runtime.set_execution_mode("PAPER")
+        executor = runtime.short_vol_executor = Mock()
+        executor.has_open_condor.side_effect = [False, True, False]
+        executor.build.return_value = _straddle_plan()
+        runtime.submit_multi_leg = AsyncMock(side_effect=[
+            {"multi_leg_order": {"all_filled": True}},
+            {"multi_leg_order": {"all_filled": False, "rolled_back": True}},
+        ])
+
+        async def run():
+            first, second = await asyncio.gather(
+                runtime.place_options_canary("NIFTY"), runtime.place_options_canary("NIFTY"),
+            )
+            self.assertTrue(first["submitted"])
+            self.assertFalse(second["submitted"])
+            self.assertIn("already open", second["reason"])
+            failed = await runtime.place_options_canary("SENSEX")
+            self.assertFalse(failed["submitted"])
+            self.assertIn("did not fill", failed["reason"])
+
+        asyncio.run(run())
+        self.assertEqual(runtime.submit_multi_leg.await_count, 2)
+
     def test_reports_when_nothing_buildable(self):
         runtime = TradingRuntime()
         runtime.short_vol_executor = Mock()
+        runtime.short_vol_executor.has_open_condor.return_value = False
         runtime.short_vol_executor.build = Mock(return_value={"enter": False, "legs": []})
         runtime.submit_multi_leg = AsyncMock()  # type: ignore[assignment]
         out = asyncio.run(runtime.place_options_canary("NIFTY"))

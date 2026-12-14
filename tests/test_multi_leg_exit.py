@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import unittest
-from datetime import date
+from datetime import date, datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -25,7 +25,8 @@ from trading_platform.domain.enums import (
     Segment,
     Side,
 )
-from trading_platform.domain.models import Instrument
+from trading_platform.domain.models import Instrument, Position, Trade
+from trading_platform.exit.exit_plan import ExitPlan
 
 
 def _option(symbol, strike, ot, expiry, underlying="NIFTY"):
@@ -54,6 +55,32 @@ class SubmitMultiLegPriorityTests(unittest.TestCase):
         for inst in legs:
             rt.instrument_master.instruments[inst.symbol] = inst
         return rt
+
+    def test_exit_of_one_lot_preserves_other_lot_plan_in_database(self):
+        rt = self._runtime_with_legs()
+        rt.set_execution_mode("PAPER")
+        symbol = "NIFTY24000CE"
+        inst = rt.instrument_master.get(symbol)
+        rt.portfolio.positions[symbol] = Position(inst, quantity=1, average_price=100.0)
+        for plan_id in ("surplus", "paired"):
+            plan = ExitPlan(plan_id=plan_id, symbol=symbol, instrument=inst, entry_price=100.0,
+                            quantity=1, expiry_date=inst.expiry)
+            rt.exit_manager.register(plan)
+            rt.db.save_exit_plan(plan.to_dict(), execution_mode="PAPER")
+        intent = rt._intent_from_payload({
+            "symbol": symbol, "side": "SELL", "price": 110.0, "quantity": 1,
+            "priority": "TARGET", "metadata": {"opens_position": False, "exit_plan_id": "surplus"},
+        })
+        trade = Trade(trade_id="partial-exit", order_id="partial-exit", symbol=symbol, side=Side.SELL,
+                      quantity=1, price=110.0, charges=0.0, timestamp=datetime.now(timezone.utc),
+                      strategy_name="manual_exit", lot_size=inst.lot_size)
+
+        asyncio.run(rt._on_fill(trade, intent))
+
+        live = rt.active_exit_plans()["plans"]
+        saved = [p for p in rt.db.load_exit_plans(execution_mode="PAPER") if p["symbol"] == symbol]
+        self.assertEqual([(p["plan_id"], p["quantity"]) for p in live], [("paired", 1)])
+        self.assertEqual([(p["plan_id"], p["quantity"]) for p in saved], [("paired", 1)])
 
     def test_legs_default_to_entry_priority(self):
         rt = self._runtime_with_legs()

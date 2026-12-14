@@ -71,23 +71,22 @@ export function GoalGovernor() {
 
   useEffect(() => { load() }, [load])
 
-  const yearlyTarget = status?.yearly_target ?? target?.annual_target ?? 50_000_000
-  const realizedPnl = status?.realized_pnl ?? target?.realized_pnl ?? dailyPnl.reduce((sum, d) => sum + d.realized_pnl, 0)
-  const currentEquity = status?.current_equity ?? target?.current_equity ?? 0
-  const targetPct = yearlyTarget > 0 ? Math.max(0, Math.min(100, (realizedPnl / yearlyTarget) * 100)) : 0
+  const yearlyTarget = target?.annual_target ?? status?.yearly_target ?? 50_000_000
+  const realizedPnl = target?.realized_pnl ?? dailyPnl[dailyPnl.length - 1]?.realized_pnl ?? 0
+  const currentEquity = target?.current_equity ?? status?.current_equity ?? 0
+  const equityChange = target?.equity_change ?? realizedPnl
+  const targetPct = yearlyTarget > 0 ? Math.max(0, Math.min(100, (equityChange / yearlyTarget) * 100)) : 0
   const probability = status?.target_probability ?? 0
-  const requiredRunRate = status?.required_daily_run_rate ?? target?.required_run_rate ?? 0
-  const actualRunRate = status?.actual_daily_run_rate ?? (dailyPnl.length ? realizedPnl / dailyPnl.length : 0)
+  const requiredRunRate = target?.required_run_rate ?? status?.required_daily_run_rate ?? 0
+  const actualRunRate = realizedPnl / Math.max(1, target?.elapsed_days ?? dailyPnl.length)
 
   const chartData = useMemo(() => {
-    let cumulative = 0
     return dailyPnl.map((day) => {
-      cumulative += day.realized_pnl
       return {
         date: fmtDate(day.trade_date),
-        realized: day.realized_pnl,
-        cumulative,
-        equity: day.ending_equity,
+        realized: day.session_realized_pnl ?? day.realized_pnl,
+        cumulative: day.realized_pnl,
+        equity: day.capital_adjusted_ending_equity ?? day.ending_equity,
       }
     })
   }, [dailyPnl])
@@ -190,10 +189,15 @@ export function GoalGovernor() {
                 <span className="text-xs text-ink-muted">{fmtDate(day.trade_date)}</span>
                 <Tag label={`${day.total_trades} trades`} color="blue" />
               </div>
-              <div className={clsx('mt-2 text-lg font-bold font-mono', day.realized_pnl >= 0 ? 'text-brand-green' : 'text-brand-red')}>
-                {inr(day.realized_pnl)}
+              <div className={clsx('mt-2 text-lg font-bold font-mono', (day.session_realized_pnl ?? day.realized_pnl) >= 0 ? 'text-brand-green' : 'text-brand-red')}>
+                {inr(day.session_realized_pnl ?? day.realized_pnl)}
               </div>
               <div className="mt-1 text-xs text-ink-faint">{day.winning_trades} winners</div>
+              <div className="mt-1 text-xs text-ink-muted" title={`Recorded closing equity ${inr(day.ending_equity)}`}>
+                {inr(day.capital_adjusted_ending_equity ?? day.ending_equity)} closing equity
+                {day.capital_adjusted_ending_equity != null && day.capital_adjusted_ending_equity !== day.ending_equity
+                  ? ' · deposit adjusted' : ''}
+              </div>
             </div>
           ))}
           {dailyPnl.length === 0 && <div className="md:col-span-3 text-xs text-ink-faint text-center py-8">No daily P&L history yet</div>}

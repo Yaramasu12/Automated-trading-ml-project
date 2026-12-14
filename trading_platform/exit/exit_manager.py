@@ -108,7 +108,8 @@ class ExitManager:
         # Keep sticky last-known for fallback when live feed goes stale
         self._last_known_marks.update({k: v for k, v in prices.items() if v > 0})
 
-    def on_exit_fill(self, symbol: str, plan_id: str | None = None, trigger: str | None = None) -> None:
+    def on_exit_fill(self, symbol: str, plan_id: str | None = None, trigger: str | None = None,
+                     filled_quantity: int | None = None) -> None:
         """Confirmed exit fill — the ONLY event that removes a plan.
 
         Partial-target fills reduce the plan's remaining quantity and keep it
@@ -116,16 +117,24 @@ class ExitManager:
         trigger closes out the plan.
         """
         now = datetime.now(timezone.utc)
-        plans = (
-            [self._plans[plan_id]] if plan_id and plan_id in self._plans
-            else [p for p in self._plans.values() if p.symbol == symbol]
-        )
+        plans = [plan for plan in self._plans.values() if plan.symbol == symbol]
+        if plan_id:
+            plans.sort(key=lambda plan: plan.plan_id != plan_id)
+            if filled_quantity is None:
+                plans = [plan for plan in plans if plan.plan_id == plan_id] or plans
+        quantity_left = filled_quantity
         for plan in list(plans):
-            if trigger == ExitTrigger.PARTIAL_TARGET.value:
-                remaining = plan.quantity - plan.partial_exit_qty
+            if quantity_left is not None and quantity_left <= 0:
+                break
+            if quantity_left is not None or trigger == ExitTrigger.PARTIAL_TARGET.value:
+                filled = plan.partial_exit_qty if quantity_left is None else min(plan.quantity, quantity_left)
+                remaining = plan.quantity - filled
+                if quantity_left is not None:
+                    quantity_left -= filled
                 if remaining > 0:
                     plan.quantity = remaining
                     self._pending_exits.pop(plan.plan_id, None)
+                    self._exit_retry_count.pop(plan.plan_id, None)
                     logger.info(
                         "ExitPlan %s: partial exit filled, %d lot(s) remain under trailing protection",
                         plan.plan_id, remaining,

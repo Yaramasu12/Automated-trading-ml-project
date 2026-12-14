@@ -22,7 +22,7 @@ import {
   getAICouncilStatus, getNeuralStatus, getGoalGovernorStatus,
   getBatchTicks, getFeedSnapshot,
 } from '../api'
-import type { Trade } from '../types'
+import type { DailyPnl, EquityCurvePoint, Trade } from '../types'
 
 const MARKET_SYMBOLS = ['NIFTY', 'BANKNIFTY', 'FINNIFTY', 'SENSEX', 'RELIANCE', 'TCS', 'INFY', 'HDFCBANK', 'ICICIBANK', 'SBIN']
 
@@ -285,12 +285,13 @@ export function Dashboard() {
           ? equityCurve[equityCurve.length - 1].drawdown * 100
           : 0)
   const unrealizedPnl   = livePortfolio?.portfolio.unrealized_pnl ?? 0
-  const realizedPnl     = livePortfolio?.portfolio.realized_pnl ?? 0
-  const totalPnl        = dailyPnl.reduce((s, d) => s + d.realized_pnl, 0)
-  const todayPnl        = dailyPnl[dailyPnl.length - 1]?.realized_pnl ?? 0
+  const realizedPnl     = livePortfolio?.portfolio.realized_pnl ?? dailyPnl[dailyPnl.length - 1]?.realized_pnl ?? 0
+  const equityChange    = targetProgress?.equity_change ?? targetProgress?.realized_pnl ?? 0
+  const hasCapitalAdjustment = equityCurve.some((point) =>
+    point.capital_adjusted_equity != null && point.capital_adjusted_equity !== point.equity)
 
   const progressPct = targetProgress
-    ? Math.min(100, (targetProgress.realized_pnl / targetProgress.annual_target) * 100)
+    ? Math.max(0, Math.min(100, (equityChange / targetProgress.annual_target) * 100))
     : 0
 
   const isSystemFresh = equityCurve.length === 0 && recentTrades.length === 0 && !livePortfolio
@@ -333,7 +334,7 @@ export function Dashboard() {
     },
     {
       key: 'timestamp', label: 'Time',
-      render: (_: unknown, r: Trade) => <span className="text-xs text-ink-faint">{fmtDateTime(r.timestamp)}</span>,
+      render: (_: unknown, r: Trade) => <span className="text-xs text-ink-faint">{fmtDateTime(r.timestamp ?? r.ts)}</span>,
     },
   ]
 
@@ -488,7 +489,7 @@ export function Dashboard() {
         />
         <MetricCard
           label="Realized P&L"
-          value={inr(realizedPnl || totalPnl)}
+          value={inr(realizedPnl)}
           color={realizedPnl >= 0 ? 'green' : 'red'}
           icon={realizedPnl >= 0 ? <TrendingUp size={14} /> : <TrendingDown size={14} />}
           sub={unrealizedPnl !== 0 ? `Unrealized: ${inr(unrealizedPnl)}` : undefined}
@@ -570,7 +571,7 @@ export function Dashboard() {
         <Card className="xl:col-span-2">
           <CardHeader
             title="Equity Curve"
-            subtitle={`${equityCurve.length} snapshots`}
+            subtitle={`${equityCurve.length} snapshots${hasCapitalAdjustment ? ' · adjusted for paper deposit' : ''}`}
             icon={<Activity size={14} />}
             action={(() => {
               // Section 19 audit (2026-09-16): each snapshot now carries its
@@ -625,7 +626,7 @@ export function Dashboard() {
                   />
                   <Area
                     type="monotone"
-                    dataKey="equity"
+                    dataKey={(point: EquityCurvePoint) => point.capital_adjusted_equity ?? point.equity}
                     stroke="#58a6ff"
                     strokeWidth={2}
                     fill="url(#eqGrad)"
@@ -671,11 +672,11 @@ export function Dashboard() {
                     contentStyle={TOOLTIP_STYLE}
                     formatter={(v: number) => [inr(v), 'Realized P&L']}
                   />
-                  <Bar dataKey="realized_pnl" radius={[2, 2, 0, 0]}>
+                  <Bar dataKey={(entry: DailyPnl) => entry.session_realized_pnl ?? entry.realized_pnl} radius={[2, 2, 0, 0]}>
                     {dailyPnl.map((entry, index) => (
                       <Cell
                         key={`cell-${index}`}
-                        fill={entry.realized_pnl >= 0 ? '#3fb950' : '#f85149'}
+                        fill={(entry.session_realized_pnl ?? entry.realized_pnl) >= 0 ? '#3fb950' : '#f85149'}
                       />
                     ))}
                   </Bar>
@@ -693,7 +694,7 @@ export function Dashboard() {
           <CardBody>
             <div className="flex items-center justify-between mb-2">
               <span className="text-xs text-ink-muted">
-                {inr(targetProgress.realized_pnl)} of {inr(targetProgress.annual_target)} target
+                {inr(equityChange)} equity change toward {inr(targetProgress.annual_target)} target
               </span>
               <span className="text-xs font-mono text-brand-blue font-bold">{progressPct.toFixed(1)}%</span>
             </div>

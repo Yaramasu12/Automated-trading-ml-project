@@ -15,6 +15,7 @@ class TargetProgress:
     current_gap: float
     allocation_bias: str
     max_scaling_multiplier: float
+    equity_change: float
 
 
 class AnnualTargetTracker:
@@ -30,11 +31,12 @@ class AnnualTargetTracker:
         drawdown: float,
         profit_factor: float,
         sharpe: float,
+        realized_pnl: float | None = None,
     ) -> TargetProgress:
         elapsed_days = max(1, (as_of - start_date).days)
         expected_pnl = self.annual_target * min(1.0, elapsed_days / 365)
-        realized_pnl = current_equity - start_capital
-        current_gap = expected_pnl - realized_pnl
+        equity_change = current_equity - start_capital
+        current_gap = expected_pnl - equity_change
         required_run_rate = max(0.0, current_gap) / max(1, 365 - elapsed_days)
 
         if drawdown > 0.06:
@@ -54,10 +56,11 @@ class AnnualTargetTracker:
             annual_target=self.annual_target,
             start_capital=start_capital,
             current_equity=current_equity,
-            realized_pnl=realized_pnl,
+            realized_pnl=equity_change if realized_pnl is None else realized_pnl,
             elapsed_days=elapsed_days,
             required_run_rate=required_run_rate,
             current_gap=current_gap,
             allocation_bias=bias,
             max_scaling_multiplier=multiplier,
+            equity_change=equity_change,
         )

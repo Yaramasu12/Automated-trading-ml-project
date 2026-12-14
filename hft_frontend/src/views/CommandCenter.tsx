@@ -38,12 +38,12 @@ import {
   getEquityCurve, getPortfolioPositions, getDBSummary, getRecentTrades,
   getHealth, getFeedSnapshot, getLiveReadiness, getRegulatoryCompliance,
 } from '../api'
-import type { LiveReadiness, RegulatoryComplianceStatus } from '../types'
+import type { EquityCurvePoint, LiveReadiness, RegulatoryComplianceStatus } from '../types'
 
 const POLL_MS = 15_000
 
 type Loaded = {
-  equity: { recorded_at: string; equity: number; drawdown: number }[]
+  equity: EquityCurvePoint[]
   positions: any[]
   portfolio: Record<string, number> | null
   dbSummary: Record<string, unknown> | null
@@ -112,10 +112,14 @@ export function CommandCenter() {
   const totalPnl = pf ? pf.realized_pnl + pf.unrealized_pnl : null
   const state = data.health?.state ?? {}
   const killActive = Boolean(state.kill_switch_active)
+  const auth = data.health?.broker_auth
+  const brokerLogin = !state.angel_one_configured ? 'credentials missing'
+    : auth?.ok === false ? 'login failing'
+    : auth?.total_successes > 0 ? 'login verified' : 'login pending'
 
   const curve = data.equity.map((p) => ({
     t: new Date(p.recorded_at).getTime(),
-    equity: p.equity,
+    equity: p.capital_adjusted_equity ?? p.equity,
     dd: -(p.drawdown ?? 0) * 100,
   }))
 
@@ -166,13 +170,15 @@ export function CommandCenter() {
                       : <ShieldCheck size={18} className="text-brand-green" />}
           <div>
             <div className="text-[13px] font-semibold">
-              {killActive ? 'KILL SWITCH ACTIVE — new entries blocked' : 'Trading armed'}
+              {killActive ? 'KILL SWITCH ACTIVE — new entries blocked'
+                : state.live_armed ? 'Live trading armed'
+                : state.execution_mode === 'PAPER' ? 'Paper trading' : 'Live trading disarmed'}
             </div>
             <div className="text-[11px] text-ink-muted">
               {execModeBadge(String(state.execution_mode ?? 'UNKNOWN'))}
               <span className="ml-2">
                 broker {String(state.broker ?? '—')} ·{' '}
-                {state.angel_one_configured ? 'credentials OK' : 'no credentials'}
+                {brokerLogin}
               </span>
             </div>
           </div>
@@ -251,7 +257,7 @@ export function CommandCenter() {
 
       {/* Equity curve */}
       <Card>
-        <CardHeader title="Equity curve" subtitle={`${curve.length} snapshots`}
+        <CardHeader title="Equity curve" subtitle={`${curve.length} snapshots${data.equity.some((p) => p.capital_adjusted_equity != null && p.capital_adjusted_equity !== p.equity) ? ' · adjusted for paper deposit' : ''}`}
                     icon={<Activity size={14} />} />
         <CardBody>
           {curve.length < 2 ? (

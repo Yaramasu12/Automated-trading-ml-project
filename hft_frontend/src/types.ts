@@ -250,6 +250,7 @@ export interface PortfolioSnapshot {
 }
 
 export interface TargetProgress {
+  equity_change?: number
   annual_target: number
   start_capital: number
   current_equity: number
@@ -420,6 +421,7 @@ export interface DBSummary {
 export interface EquityCurvePoint {
   recorded_at: string
   equity: number
+  capital_adjusted_equity?: number
   drawdown: number
   // Each row is now self-describing even on an unfiltered /db/equity-curve
   // call (Section 19 audit, 2026-09-16) — a PAPER and a future LIVE
@@ -430,13 +432,16 @@ export interface EquityCurvePoint {
 export interface DailyPnl {
   trade_date: string
   realized_pnl: number
+  session_realized_pnl?: number
   unrealized_pnl: number
   total_trades: number
   winning_trades: number
   ending_equity: number
+  capital_adjusted_ending_equity?: number
 }
 
 export interface Trade {
+  ts?: string
   trade_id: string
   symbol: string
   side: string
