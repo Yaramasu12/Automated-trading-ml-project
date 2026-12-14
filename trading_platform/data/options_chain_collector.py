@@ -36,15 +36,18 @@ import csv
 import logging
 import os
 import time
+import threading
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Optional
 from collections import defaultdict
 
 import polars as pl
 
+from trading_platform.agent.market_hours import now_ist
 from trading_platform.config import Settings
+from trading_platform.data.angel_requests import AngelRateLimited, background_requests
 from trading_platform.data.live_feed import resolve_underlying_reference_tick
 from trading_platform.data.market_adapter import FeedSource
 from trading_platform.derivatives.engine import GreeksCalculator, ImpliedVolatilityCalculator
@@ -537,14 +540,19 @@ class OptionsChainCollector:
         self._out_dir = Path(out_dir)
         self._iv_calc = ImpliedVolatilityCalculator()
         self._greeks_calc = GreeksCalculator()
+        self._csv_lock = threading.Lock()
 
     def _spot_price(self, underlying: str) -> float:
         try:
             tick = resolve_underlying_reference_tick(self._rt.live_feed, self._rt.instrument_master, underlying)
-            if tick and getattr(tick, "last_price", 0) and tick.last_price > 0:
+            if (tick and getattr(tick, "last_price", 0) and tick.last_price > 0
+                    and (getattr(self._rt, "market_quotes", None) is None
+                         or (datetime.now(timezone.utc) - tick.timestamp).total_seconds() <= 15)):
                 return float(tick.last_price)
         except Exception as exc:
             note_swallowed("options_chain_collector.spot_tick", exc)
+        if getattr(self._rt, "market_quotes", None) is not None:
+            return 0.0
         # Fallback: the same robust cash/EQ/futures resolution chain
         # ShortVolExecutor already relies on for its own spot price (handles
         # the case a bare index/underlying token isn't itself candle-fetchable).
@@ -573,19 +581,10 @@ class OptionsChainCollector:
                 raise _ChainRateLimited(str(exc)) from exc
         return None
 
-    def capture(self, underlying: str, strikes_each_side: int | None = None) -> dict:
-        """Capture and persist one EOD chain snapshot. Best-effort throughout —
-        returns a summary dict rather than raising, so a caller in the agent's
-        tick loop can never be broken by a data problem here.
-
-        `strikes_each_side` defaults to OPTIONS_CHAIN_STRIKES_EACH_SIDE (5). Each
-        strike costs 2 candle calls (CE+PE), so this directly sizes the per-sweep
-        Angel load; narrowing it shrinks the day-1 cold-cache warm-up. The
-        persistent daily cache (angel_one_history L2) makes day-2+ sweeps serve
-        from disk regardless, so 5 is a safe default for chain richness."""
+    def _select_chain(self, underlying: str, strikes_each_side: int | None) -> dict:
         if strikes_each_side is None:
             strikes_each_side = max(1, int(os.getenv("OPTIONS_CHAIN_STRIKES_EACH_SIDE", "5")))
-        today = date.today()
+        today = now_ist().date()
         try:
             expiries = self._rt.instrument_master.expiries(underlying, Segment.OPTIONS)
         except Exception as exc:
@@ -617,12 +616,40 @@ class OptionsChainCollector:
         hi = min(len(strikes), nearest_idx + strikes_each_side + 1)
         selected = strikes[lo:hi]
 
+        by_strike = {(inst.strike, inst.option_type): inst for inst in opts}
+        contracts = [by_strike[strike, kind] for strike in selected for kind in (OptionType.CE, OptionType.PE)
+                     if (strike, kind) in by_strike]
+        return {"underlying": underlying, "today": today, "expiry": expiry, "spot": spot, "dte": dte,
+                "contracts": contracts}
+
+    def capture_many(self, underlyings: list[str], strikes_each_side: int | None = None) -> list[dict]:
+        """Batch the cold quote misses across the entire sweep."""
+        selected = [self._select_chain(name, strikes_each_side) for name in underlyings]
+        quotes = self._rt.market_quotes
+        instruments = [inst for chain in selected for inst in chain.get("contracts", ())]
+        with background_requests():
+            try:
+                prices = quotes.get(instruments)
+            except AngelRateLimited as exc:
+                note_swallowed("options_chain_collector.quote_budget", exc)
+                prices = {}
+        return [chain if "contracts" not in chain else self._capture_selected(chain, prices) for chain in selected]
+
+    def capture(self, underlying: str, strikes_each_side: int | None = None) -> dict:
+        if getattr(self._rt, "market_quotes", None) is not None:
+            return self.capture_many([underlying], strikes_each_side)[0]
+        chain = self._select_chain(underlying, strikes_each_side)
+        return self._capture_selected(chain, None) if "contracts" in chain else chain
+
+    def _capture_selected(self, chain: dict, prices: dict | None) -> dict:
+        underlying, today, expiry, spot, dte = (chain[k] for k in ("underlying", "today", "expiry", "spot", "dte"))
+        captured_at = datetime.now(timezone.utc)
+
         rows: list[dict] = []
-        for strike in selected:
-            for otype in (OptionType.CE, OptionType.PE):
-                inst = next((i for i in opts if i.strike == strike and i.option_type == otype), None)
-                if inst is None:
-                    continue
+        for inst in chain["contracts"]:
+            strike, otype = inst.strike, inst.option_type
+            provenance = {}
+            if prices is None:
                 try:
                     price = self._latest_price(inst)
                 except _ChainRateLimited:
@@ -631,33 +658,45 @@ class OptionsChainCollector:
                     logger.warning(
                         "options_chain_collector: %s rate-limited by Angel One after "
                         "%d/%d strikes — stopping this sweep early",
-                        underlying, len(rows), len(selected) * 2,
+                        underlying, len(rows), len(chain["contracts"]),
                     )
                     return {
                         "underlying": underlying, "expiry": expiry.isoformat(),
                         "rows": len(rows), "rate_limited": True,
                     }
-                if price is None or price <= 0:
+            else:
+                quote = prices.get((inst.exchange.value, str(inst.token), inst.symbol))
+                if quote is None or not quote.fresh(captured_at.timestamp()):
                     continue
-                iv = None
-                delta = None
-                try:
-                    iv = self._iv_calc.calculate(price, spot, strike, dte, otype)
-                    greeks = self._greeks_calc.calculate(spot, strike, dte, iv, otype)
-                    delta = float(greeks.delta)
-                except Exception as exc:
-                    note_swallowed("options_chain_collector.iv", exc)
-                rows.append({
-                    "date": today.isoformat(), "underlying": underlying,
-                    "expiry": expiry.isoformat(), "dte": dte, "option_type": otype.value,
-                    "strike": strike, "spot": spot, "ltp": price,
-                    "iv": round(iv, 5) if iv is not None else "", "delta": round(delta, 4) if delta is not None else "",
-                })
+                price = quote.price
+                provenance = {"price_time": datetime.fromtimestamp(quote.trade_time, timezone.utc), "price_source": quote.source}
+            if price is None or price <= 0:
+                continue
+            iv = delta = None
+            try:
+                iv = self._iv_calc.calculate(price, spot, strike, dte, otype)
+                greeks = self._greeks_calc.calculate(spot, strike, dte, iv, otype)
+                delta = float(greeks.delta)
+            except Exception as exc:
+                note_swallowed("options_chain_collector.iv", exc)
+            rows.append({
+                "date": today.isoformat(), "underlying": underlying,
+                "expiry": expiry.isoformat(), "dte": dte, "option_type": otype.value,
+                "strike": strike, "spot": spot, "ltp": price,
+                "iv": round(iv, 5) if iv is not None else "", "delta": round(delta, 4) if delta is not None else "",
+                **provenance,
+            })
         if rows:
+            if prices is not None and self._rt.angel_one_history.market_store is not None:
+                try:
+                    self._rt.angel_one_history.market_store.save_chain(captured_at, rows)
+                except Exception as exc:
+                    note_swallowed("options_chain_collector.persist_snapshot", exc)
             self._append_csv(underlying, rows)
         logger.info("options_chain_collector: %s expiry=%s captured %d/%d strikes",
-                    underlying, expiry, len(rows), len(selected) * 2)
-        return {"underlying": underlying, "expiry": expiry.isoformat(), "rows": len(rows)}
+                    underlying, expiry, len(rows), len(chain["contracts"]))
+        return {"underlying": underlying, "expiry": expiry.isoformat(), "rows": len(rows),
+                "expected_contracts": len(chain["contracts"])}
 
     def atm_iv_history(self, underlying: str, lookback_days: int | None = None) -> list[float]:
         """Per-trading-day ATM implied vol (vol points, e.g. 15.2 not 0.152)
@@ -773,13 +812,13 @@ class OptionsChainCollector:
     def _append_csv(self, underlying: str, rows: list[dict]) -> None:
         path = self._csv_path(underlying)
         self._out_dir.mkdir(parents=True, exist_ok=True)
-        write_header = not path.exists()
-        with path.open("a", newline="") as fh:
-            w = csv.DictWriter(fh, fieldnames=_FIELDNAMES)
-            if write_header:
-                w.writeheader()
-            for row in rows:
-                w.writerow(row)
+        with self._csv_lock:
+            write_header = not path.exists()
+            with path.open("a", newline="") as fh:
+                w = csv.DictWriter(fh, fieldnames=_FIELDNAMES, extrasaction="ignore")
+                if write_header:
+                    w.writeheader()
+                w.writerows(rows)
 
     def status(self) -> dict:
         """Read-only progress report: how much chain history has accumulated

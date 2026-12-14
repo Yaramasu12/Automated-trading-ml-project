@@ -320,6 +320,10 @@ class ShortVolExecutor:
         across calls.
         """
         sym = getattr(inst, "symbol", "?")
+        quotes = getattr(self._rt, "market_quotes", None)
+        if quotes is not None:
+            quote = quotes.price(inst)
+            return quote.price if quote else 0.0
         resolution = self._rt.price_service.resolve(sym, instrument=inst)
         if resolution.price is not None and resolution.price > 0:
             return float(resolution.price)
@@ -357,16 +361,18 @@ class ShortVolExecutor:
         dte = max((expiry - date.today()).days, 1)
         ivs: list[float] = []
         lot: int | None = None
-        for ot in (OptionType.CE, OptionType.PE):
-            inst = self._resolve_option(underlying, spot, ot, expiry)   # ATM = nearest to spot
-            if inst is None:
-                continue
+        options = [inst for ot in (OptionType.CE, OptionType.PE)
+                   if (inst := self._resolve_option(underlying, spot, ot, expiry)) is not None]
+        quotes = getattr(self._rt, "market_quotes", None)
+        if quotes is not None:
+            quotes.get(options)
+        for inst in options:
             lot = int(getattr(inst, "lot_size", 0) or 0) or lot
             price = self._option_last_price(inst)
             if price <= 0 or not inst.strike:
                 continue
             try:
-                iv = calc.calculate(price, spot, float(inst.strike), dte, ot)   # annualised fraction
+                iv = calc.calculate(price, spot, float(inst.strike), dte, inst.option_type)   # annualised fraction
                 if 0.01 < iv < 3.0:
                     ivs.append(iv * 100.0)
             except Exception as exc:
@@ -578,6 +584,7 @@ class ShortVolExecutor:
         # rejections that roll back the whole structure) and P&L on fill.
         # `lots` (not decision.lots) — already goal-governance-scaled above.
         qty = lots
+        priced_legs = []
         for leg in decision.legs:
             inst = self._resolve_option(underlying, leg.strike, leg.option_type, expiry)
             if inst is None:
@@ -585,6 +592,11 @@ class ShortVolExecutor:
                 out["reason"] = f"could not resolve {leg.option_type.value} {leg.strike:.0f} @ {expiry}"
                 out["legs"] = []
                 return out
+            priced_legs.append((leg, inst))
+        quotes = getattr(self._rt, "market_quotes", None)
+        if quotes is not None:
+            quotes.get([inst for _, inst in priced_legs])
+        for leg, inst in priced_legs:
             # REAL QUOTE FIRST, theoretical only as a labelled fallback.
             #
             # This used to price EVERY leg with Black-Scholes unconditionally,

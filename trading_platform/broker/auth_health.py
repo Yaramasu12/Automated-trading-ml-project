@@ -307,14 +307,33 @@ _LOGIN_CODE_LOCK = threading.Lock()
 _last_totp_window = -1
 
 
-def unique_totp(secret: str) -> str:
+def unique_totp(secret: str, client_code: str = "") -> str:
     """Return a current TOTP for ``secret`` that is guaranteed not to collide
     with another login in this process. Serialized + distinct-window per call;
     may block up to one TOTP period when logins are concurrent."""
     import pyotp  # local import: keep auth_health importable without pyotp
+    import redis
+
+    from trading_platform.data.angel_requests import AngelRateLimited, account_key, shared_redis
 
     totp = pyotp.TOTP((secret or "").strip())
     global _last_totp_window
+    client = shared_redis() if client_code else None
+    if client is not None:
+        # Leave enough time to send the code. The key is per account/window,
+        # so a restarted worker cannot reuse code reserved by another worker.
+        while True:
+            now = time.time()
+            window = int(now // _TOTP_PERIOD_SECONDS)
+            remaining = (window + 1) * _TOTP_PERIOD_SECONDS - now
+            if remaining >= 3:
+                try:
+                    if client.set(f"{account_key(client_code)}:totp:{window}", "1", nx=True, ex=60):
+                        return totp.generate_otp(window)
+                except redis.RedisError as exc:
+                    raise AngelRateLimited("rate_limited: shared login reservation unavailable") from exc
+            time.sleep(remaining + 0.05)
+
     with _LOGIN_CODE_LOCK:
         window = int(time.time() // _TOTP_PERIOD_SECONDS)
         if window <= _last_totp_window:

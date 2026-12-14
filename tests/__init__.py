@@ -16,6 +16,8 @@ os.environ["ANGEL_ONE_API_KEY"] = ""
 os.environ["ANGEL_ONE_CLIENT_CODE"] = ""
 os.environ["ANGEL_ONE_PIN"] = ""
 os.environ["ANGEL_ONE_TOTP_SECRET"] = ""
+os.environ["ANGEL_ONE_REDIS_URL"] = ""
+os.environ["ANGEL_ONE_HISTORY_API_URL"] = ""
 
 from trading_platform.data import persistence
 from trading_platform.execution import oms_store

@@ -178,12 +178,6 @@ services:
       # pricing uses the live tick, not this fallback), so serve today's bar from
       # disk for 30 min -> scans in between make ZERO candle calls.
       - ANGEL_ONE_DAILY_CACHE_FRESH_SEC=1800
-      # Conservative governors for the one-time cold fill + the twice-a-session
-      # refresh waves. We tripped at ~1.7 req/s earlier, so hold ~1 req/s and cap
-      # the minute well under that. With FRESH_SEC above doing the heavy lifting,
-      # sustained pressure is low; these just keep the bursts safe.
-      - ANGEL_ONE_CANDLE_MAX_PER_MIN=50
-      - ANGEL_ONE_CANDLE_MIN_INTERVAL=1.0
       # --- (6c) PATIENT OUT-OF-BAND CACHE WARMER (2026-12-11). The caches above
       # only help once an instrument has been fetched ONCE. At the cold open the
       # decision scan must land that first fetch for ~17 underlyings, but a single

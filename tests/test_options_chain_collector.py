@@ -8,6 +8,7 @@ from datetime import date, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
+from trading_platform.agent.market_hours import now_ist
 from trading_platform.data.options_chain_collector import OptionsChainCollector
 from trading_platform.domain.enums import (
     AssetClass, Exchange, InstrumentType, OptionType, Segment,
@@ -88,7 +89,7 @@ class OptionsChainCollectorTests(unittest.TestCase):
                                live_feed=live_feed, decision_pipeline=pipeline)
 
     def test_capture_writes_rows_for_strikes_around_spot(self):
-        expiry = date.today() + timedelta(days=3)
+        expiry = now_ist().date() + timedelta(days=3)
         strikes = [23800, 23900, 24000, 24100, 24200]
         opts = [_option(s, ot, expiry) for s in strikes for ot in (OptionType.CE, OptionType.PE)]
         prices = {f"NIFTY{int(s)}{ot.value}": 100.0 for s in strikes for ot in (OptionType.CE, OptionType.PE)}
@@ -104,12 +105,12 @@ class OptionsChainCollectorTests(unittest.TestCase):
             rows = list(csv.DictReader(fh))
         self.assertEqual(len(rows), 10)
         self.assertEqual(rows[0]["underlying"], "NIFTY")
-        self.assertEqual(rows[0]["date"], date.today().isoformat())
+        self.assertEqual(rows[0]["date"], now_ist().date().isoformat())
         # IV should have been computed (non-empty) for a sane ATM price.
         self.assertTrue(any(r["iv"] != "" for r in rows))
 
     def test_capture_skips_symbol_that_fails_without_losing_the_rest(self):
-        expiry = date.today() + timedelta(days=3)
+        expiry = now_ist().date() + timedelta(days=3)
         strikes = [24000, 24100]
         opts = [_option(s, ot, expiry) for s in strikes for ot in (OptionType.CE, OptionType.PE)]
         prices = {f"NIFTY{int(s)}{ot.value}": 100.0 for s in strikes for ot in (OptionType.CE, OptionType.PE)}
@@ -125,7 +126,7 @@ class OptionsChainCollectorTests(unittest.TestCase):
         sweep and be reported, so the caller's circuit breaker can engage —
         see runtime.py's _run_chain_capture_tick and options_chain_collector's
         _ChainRateLimited."""
-        expiry = date.today() + timedelta(days=3)
+        expiry = now_ist().date() + timedelta(days=3)
         strikes = [23900, 24000, 24100]
         opts = [_option(s, ot, expiry) for s in strikes for ot in (OptionType.CE, OptionType.PE)]
         prices = {f"NIFTY{int(s)}{ot.value}": 100.0 for s in strikes for ot in (OptionType.CE, OptionType.PE)}
@@ -151,7 +152,7 @@ class OptionsChainCollectorTests(unittest.TestCase):
         self.assertIn("error", result)
 
     def test_capture_falls_back_to_decision_pipeline_when_no_live_tick(self):
-        expiry = date.today() + timedelta(days=3)
+        expiry = now_ist().date() + timedelta(days=3)
         opts = [_option(24000, OptionType.CE, expiry)]
         prices = {"NIFTY24000CE": 100.0}
         runtime = self._runtime(opts, [expiry], prices, live_tick=False,
@@ -163,7 +164,7 @@ class OptionsChainCollectorTests(unittest.TestCase):
         self.assertEqual(result["rows"], 1)
 
     def test_capture_reports_error_when_no_spot_available(self):
-        expiry = date.today() + timedelta(days=3)
+        expiry = now_ist().date() + timedelta(days=3)
         opts = [_option(24000, OptionType.CE, expiry)]
         runtime = self._runtime(opts, [expiry], {}, live_tick=False, fallback_closes={})
 
@@ -175,7 +176,7 @@ class OptionsChainCollectorTests(unittest.TestCase):
         self.assertIn("error", result)
 
     def test_status_reports_accumulated_days_across_captures(self):
-        expiry = date.today() + timedelta(days=3)
+        expiry = now_ist().date() + timedelta(days=3)
         opts = [_option(24000, OptionType.CE, expiry), _option(24000, OptionType.PE, expiry)]
         prices = {"NIFTY24000CE": 100.0, "NIFTY24000PE": 100.0}
         runtime = self._runtime(opts, [expiry], prices)
@@ -187,7 +188,7 @@ class OptionsChainCollectorTests(unittest.TestCase):
         self.assertIn("NIFTY", status)
         self.assertEqual(status["NIFTY"]["trading_days_captured"], 1)
         self.assertEqual(status["NIFTY"]["total_rows"], 2)
-        self.assertEqual(status["NIFTY"]["first_date"], date.today().isoformat())
+        self.assertEqual(status["NIFTY"]["first_date"], now_ist().date().isoformat())
 
     def test_status_empty_when_nothing_captured_yet(self):
         collector = OptionsChainCollector(SimpleNamespace(), out_dir=str(self.out_dir))

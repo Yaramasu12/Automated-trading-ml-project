@@ -8,6 +8,7 @@ import {
   getAccountStatus,
   getFeedSnapshot,
   getMonitoringMetrics,
+  getMarketCacheStatus,
   startFeed,
   stopFeed,
 } from '../api'
@@ -55,6 +56,7 @@ export function Account() {
   const [accountStatus, setAccountStatus] = useState<AccountStatus | null>(null)
   const [feedSnapshot, setFeedSnapshot] = useState<FeedSnapshot | null>(null)
   const [monitoring, setMonitoring] = useState<MonitoringFull | null>(null)
+  const [marketCache, setMarketCache] = useState<Awaited<ReturnType<typeof getMarketCacheStatus>> | null>(null)
   const [loading, setLoading] = useState(false)
   const [feedSymbols, setFeedSymbols] = useState('')
   const [feedLoading, setFeedLoading] = useState(false)
@@ -62,14 +64,16 @@ export function Account() {
 
   async function load() {
     setLoading(true)
-    const [status, feed, mon] = await Promise.allSettled([
+    const [status, feed, mon, cache] = await Promise.allSettled([
       getAccountStatus(),
       getFeedSnapshot(),
       getMonitoringMetrics(),
+      getMarketCacheStatus(),
     ])
     if (status.status === 'fulfilled') setAccountStatus(status.value)
     if (feed.status === 'fulfilled') setFeedSnapshot(feed.value as FeedSnapshot)
     if (mon.status === 'fulfilled') setMonitoring(mon.value as unknown as MonitoringFull)
+    if (cache.status === 'fulfilled') setMarketCache(cache.value)
     setLoading(false)
   }
 
@@ -173,6 +177,29 @@ export function Account() {
           </Card>
         )}
       </div>
+
+      {marketCache && (
+        <Card>
+          <CardHeader title="Angel One Market Data Cache" icon={<Database size={14} />} />
+          <CardBody className="grid grid-cols-1 gap-x-8 md:grid-cols-2">
+            <div>
+              <Row label="Request budget">{marketCache.requests.shared_budget_configured ? 'Shared · Redis' : 'Local process'}</Row>
+              <Row label="Historical store">{marketCache.history.backend === 'timescaledb' ? 'TimescaleDB' : 'Local'}</Row>
+              <Row label="Candle requests">{marketCache.requests.counters['candle.requests'] ?? 0}</Row>
+              <Row label="Quote batches">{marketCache.requests.counters['quote.requests'] ?? 0}</Row>
+              <Row label="Quote cache hits">{marketCache.quotes.cache_hits ?? 0}</Row>
+            </div>
+            <div>
+              <Row label="Broker throttles">{(marketCache.requests.counters['candle.throttled'] ?? 0) + (marketCache.requests.counters['quote.throttled'] ?? 0)}</Row>
+              {Object.entries(marketCache.chain_coverage).map(([underlying, coverage]) => (
+                <Row key={underlying} label={`${underlying} chain`}>
+                  {coverage.expected_contracts == null ? coverage.rows : `${coverage.rows} / ${coverage.expected_contracts}`} fresh
+                </Row>
+              ))}
+            </div>
+          </CardBody>
+        </Card>
+      )}
 
       {/* Live feed control */}
       <Card>

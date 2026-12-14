@@ -51,6 +51,12 @@ const post = <T>(path: string, body?: unknown) =>
 
 // ─── Health & State ───────────────────────────────────────────────────────────
 export const getHealth = () => get<HealthResponse>('/health')
+export const getMarketCacheStatus = () => get<{
+  requests: { shared_budget_configured: boolean; counters: Record<string, number> }
+  quotes: Record<string, number>
+  history: { backend: string; latest_chain_at?: string }
+  chain_coverage: Record<string, { rows: number; expected_contracts?: number }>
+}>('/data/market-cache')
 export const getState = () => get<{ execution_mode: string; live_armed: boolean; kill_switch_active: boolean }>('/state')
 export const setExecutionMode = (mode: string) => post<RuntimeState>('/execution-mode', { mode })
 export const armLive = (armed: boolean) => post<RuntimeState>('/live/arm', { armed })

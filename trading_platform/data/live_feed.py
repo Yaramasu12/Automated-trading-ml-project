@@ -20,6 +20,7 @@ from trading_platform.agent.market_hours import (
 )
 from trading_platform.broker import auth_health
 from trading_platform.broker.auth_health import BrokerAuthCircuitOpen
+from trading_platform.data.angel_requests import is_rate_limit, limit_sdk_requests
 from trading_platform.data.feed_staleness import FeedStalenessTracker
 from trading_platform.data.tick_v2 import make_tick_v2
 from trading_platform.streaming.tick_bus import TickBus
@@ -278,6 +279,7 @@ class Tick:
     bid_qty: int | None = None
     ask_qty: int | None = None
     oi: int | None = None
+    trade_timestamp: datetime | None = None
 
     def to_dict(self) -> dict:
         return {
@@ -296,6 +298,7 @@ class Tick:
             "bid_qty": self.bid_qty,
             "ask_qty": self.ask_qty,
             "oi": self.oi,
+            "trade_timestamp": self.trade_timestamp.isoformat() if self.trade_timestamp else None,
         }
 
 
@@ -639,10 +642,12 @@ class LiveTickFeed:
             from SmartApi import SmartConnect  # type: ignore[import]
             import pyotp
 
-            connect = SmartConnect(api_key=self._settings.angel_one_api_key)
+            connect = limit_sdk_requests(
+                SmartConnect(api_key=self._settings.angel_one_api_key), self._settings.angel_one_client_code,
+            )
             # Serialized, distinct-window TOTP so concurrent logins never replay
             # the same code (Angel rejects reuse as AB1050). See unique_totp.
-            totp = auth_health.unique_totp(self._settings.angel_one_totp_secret)
+            totp = auth_health.unique_totp(self._settings.angel_one_totp_secret, self._settings.angel_one_client_code)
             session = connect.generateSession(
                 self._settings.angel_one_client_code,
                 self._settings.angel_one_pin,
@@ -662,7 +667,7 @@ class LiveTickFeed:
             return None
         except Exception as exc:
             if _is_rate_limit_error(exc):
-                logger.warning("LiveTickFeed login rate-limited by Angel One; feed stopped until manually restarted")
+                logger.warning("LiveTickFeed login deferred by the Angel One request budget")
             else:
                 auth_health.record_failure(str(exc))
                 logger.error("LiveTickFeed login error: %s", exc)
@@ -1038,6 +1043,13 @@ class LiveTickFeed:
         low = float(message.get("low_price_of_the_day", 0)) / 100
         close = float(message.get("closed_price", ltp)) / 100
         volume = int(message.get("volume_trade_for_the_day", 0))
+        trade_epoch_ms = int(message.get("last_traded_timestamp") or 0)
+        if 946684800 <= trade_epoch_ms < 4102444800:
+            trade_epoch_ms *= 1000
+        trade_timestamp = (
+            datetime.fromtimestamp(trade_epoch_ms / 1000, timezone.utc)
+            if 946684800000 <= trade_epoch_ms < 4102444800000 else None
+        )
 
         if ltp <= 0:
             return None
@@ -1052,9 +1064,9 @@ class LiveTickFeed:
             low=low,
             close=close,
             volume=volume,
+            trade_timestamp=trade_timestamp,
         )
 
 
 def _is_rate_limit_error(exc: Exception) -> bool:
-    text = str(exc).lower()
-    return "exceeding access rate" in text or "rate limit" in text or "too many requests" in text
+    return is_rate_limit(exc)

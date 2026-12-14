@@ -420,6 +420,11 @@ def historical_candles(payload: dict):
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
+@app.get("/data/market-cache", dependencies=[_AuthDep])
+def market_cache_status():
+    return runtime.market_cache_status()
+
+
 @app.post("/backtests/run", dependencies=[_AuthDep])
 def run_backtest(payload: dict):
     try:

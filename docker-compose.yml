@@ -137,14 +137,9 @@ services:
       # — empty until you've actually registered with Angel One's
       # registered-algo program; every order stays untagged until then.
       - ANGEL_ONE_ALGO_ID=${ANGEL_ONE_ALGO_ID:-}
-      # Angel One's published getCandleData limit is ~180/min (3 req/s); real-world
-      # forum reports show stricter-than-published enforcement in practice, so
-      # 0.35s (~2.9 req/s) keeps meaningful margin rather than pushing to the
-      # documented edge. This was previously unset anywhere (silently using the
-      # code's 0.4s default) — read via os.getenv directly, not Settings, so it
-      # must be listed here explicitly or .env alone does nothing (same class of
-      # gap as the LOCAL_LLM_* vars earlier).
-      - ANGEL_ONE_CANDLE_MIN_INTERVAL=${ANGEL_ONE_CANDLE_MIN_INTERVAL:-0.35}
+      # Broker REST budgets and latest option quotes share Redis with the scheduler.
+      - ANGEL_ONE_REDIS_URL=${ANGEL_ONE_CONTAINER_REDIS_URL:-redis://redis:6379/4}
+      - ANGEL_ONE_HISTORY_API_URL=
       - ANGEL_ONE_CANDLE_RETRIES=${ANGEL_ONE_CANDLE_RETRIES:-3}
       # SEC-1: the control plane fails CLOSED by default. With API_AUTH_REQUIRED
       # unset (now defaulting true) and no API_AUTH_TOKEN, the API refuses to
@@ -224,6 +219,8 @@ services:
     depends_on:
       timescaledb:
         condition: service_healthy
+      redis:
+        condition: service_healthy
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
       interval: 30s
@@ -258,6 +255,8 @@ services:
       - ANGEL_ONE_CLIENT_CODE=${ANGEL_ONE_CLIENT_CODE:-}
       - ANGEL_ONE_PIN=${ANGEL_ONE_PIN:-}
       - ANGEL_ONE_TOTP_SECRET=${ANGEL_ONE_TOTP_SECRET:-}
+      - ANGEL_ONE_REDIS_URL=${ANGEL_ONE_CONTAINER_REDIS_URL:-redis://redis:6379/4}
+      - ANGEL_ONE_HISTORY_API_URL=${TRADING_API_BASE_URL:-http://trading-api:8000}
       - API_AUTH_TOKEN=${API_AUTH_TOKEN:-}
       - TRADING_API_BASE_URL=${TRADING_API_BASE_URL:-http://trading-api:8000}
       - INITIAL_CAPITAL=${INITIAL_CAPITAL:-1000000}
@@ -325,12 +324,17 @@ services:
 
   redis:
     image: redis:7.4-alpine
-    profiles: ["research", "paper", "live"]
     restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory", "128mb", "--maxmemory-policy", "noeviction"]
     ports:
-      - "0.0.0.0:6379:6379"
+      - "127.0.0.1:6379:6379"
     volumes:
       - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
     logging: *default-logging
 
   # Web UI for `redis` above — browse keys, run commands, no CLI needed.

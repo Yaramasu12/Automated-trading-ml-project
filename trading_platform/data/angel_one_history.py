@@ -1,16 +1,22 @@
 from __future__ import annotations
 
 import json
+import hashlib
 import os
 import threading
 import time
+import urllib.error
+import urllib.request
 from collections import OrderedDict, deque
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
 from trading_platform.broker import auth_health
+from trading_platform.agent.market_hours import is_trading_day
 from trading_platform.config import Settings
+from trading_platform.data.angel_requests import AngelRateLimited, account_key, is_rate_limit, limit_sdk_requests, refresh_lease
+from trading_platform.data.market_cache_store import MINUTE, exchange_time, instrument_key, missing_ranges
 from trading_platform.domain.models import Instrument, MarketBar
 from trading_platform.logging_safety import note_swallowed
 
@@ -19,11 +25,12 @@ from trading_platform.logging_safety import note_swallowed
 # exactly what makes the persistent L2 store below sound — we keep the frozen
 # history on disk forever and only ever re-fetch the moving trailing edge.
 _PERSISTABLE_INTERVALS = {"ONE_DAY"}
+_FETCH_DAYS = {"ONE_MINUTE": 29, "THREE_MINUTE": 59, "FIVE_MINUTE": 99, "TEN_MINUTE": 99,
+               "FIFTEEN_MINUTE": 199, "THIRTY_MINUTE": 199, "ONE_HOUR": 399, "ONE_DAY": 365}
 
 
 def _rate_limited(err_text: str) -> bool:
-    t = err_text.lower()
-    return "access rate" in t or "exceeding" in t
+    return is_rate_limit(err_text)
 
 
 def _bar_to_row(b: MarketBar) -> list:
@@ -103,6 +110,7 @@ class AngelOneHistoricalDataProvider:
     # bar; a required trailing fetch that is rate-limited still fails closed
     # (the caller skips the underlying this scan), exactly as before.
     _l2_lock = threading.Lock()
+    _series_locks = tuple(threading.Lock() for _ in range(64))
 
     @classmethod
     def _cache_ttl(cls) -> float:
@@ -120,12 +128,15 @@ class AngelOneHistoricalDataProvider:
         # now" calls inside one TTL window share a key; a deeper-history request
         # (earlier from-date) keeps its own key; freshness is bounded by one
         # bucket (<= TTL seconds stale).
-        to_bucket = int(to_dt.timestamp() // ttl) if ttl > 0 else 0
+        to_bucket = (
+            int(exchange_time(to_dt).timestamp() // ttl) if interval == "ONE_DAY"
+            else exchange_time(to_dt).strftime("%Y-%m-%d %H:%M")
+        )
         return (
             instrument.exchange.value,
             str(instrument.token),
             interval,
-            from_dt.strftime("%Y-%m-%d"),
+            from_dt.strftime("%Y-%m-%d" if interval == "ONE_DAY" else "%Y-%m-%d %H:%M"),
             to_bucket,
         )
 
@@ -221,6 +232,9 @@ class AngelOneHistoricalDataProvider:
     def __init__(self, settings: Settings, smart_api: Any | None = None):
         self.settings = settings
         self._smart_api = smart_api
+        self._injected_api = smart_api is not None
+        self._session_lock = threading.Lock()
+        self.market_store = None
         # When the current cached session was established (time.monotonic()).
         # Used to proactively re-login before Angel One expires the token
         # server-side (AG8001 "Invalid Token"), rather than hit-and-recover.
@@ -268,9 +282,20 @@ class AngelOneHistoricalDataProvider:
             "exchange": instrument.exchange.value,
             "symboltoken": instrument.token,
             "interval": interval,
-            "fromdate": from_dt.strftime("%Y-%m-%d %H:%M"),
-            "todate": to_dt.strftime("%Y-%m-%d %H:%M"),
+            "fromdate": exchange_time(from_dt).strftime("%Y-%m-%d %H:%M"),
+            "todate": exchange_time(to_dt).strftime("%Y-%m-%d %H:%M"),
         }
+        if not self._injected_api:
+            # The SDK boundary reserves each actual request. A broker throttle
+            # opens its shared cooldown, so requests never retry it locally.
+            smart_api = self.session()
+            response = smart_api.getCandleData(params)
+            if self.session_expired(response):
+                response = self.session(replace=smart_api).getCandleData(params)
+            if not response or not response.get("status"):
+                code = response.get("errorcode") if isinstance(response, dict) else None
+                raise RuntimeError(f"Angel One candle request failed for {instrument.symbol} ({code})")
+            return [_parse_candle(instrument.symbol, row) for row in response.get("data") or []]
         # P3: proactively drop a long-lived session so a server-side token
         # expiry (AG8001 "Invalid Token") is pre-empted rather than hit and
         # recovered. The re-login path below still handles an unexpected expiry.
@@ -329,6 +354,23 @@ class AngelOneHistoricalDataProvider:
             raise RuntimeError(
                 f"Angel One candle request skipped for {instrument.symbol}: synthetic/non-numeric token"
             )
+        shared_api = os.getenv("ANGEL_ONE_HISTORY_API_URL", "").rstrip("/")
+        if shared_api and self.market_store is None and not self._injected_api:
+            request = urllib.request.Request(
+                shared_api + "/data/candles",
+                data=json.dumps({"symbol": instrument.symbol, "interval": interval,
+                                 "from": exchange_time(from_dt).isoformat(), "to": exchange_time(to_dt).isoformat()}).encode(),
+                headers={"Authorization": f"Bearer {self.settings.api_auth_token}", "Content-Type": "application/json"},
+            )
+            try:
+                with urllib.request.urlopen(request, timeout=60) as response:
+                    rows = json.load(response)["bars"]
+            except urllib.error.HTTPError as exc:
+                if is_rate_limit(exc.read(4096).decode(errors="replace")):
+                    raise AngelRateLimited("rate_limited: shared trading API candle budget") from None
+                raise RuntimeError(f"Trading API candle request failed ({exc.code})") from None
+            return [MarketBar(datetime.fromisoformat(row["timestamp"]), instrument.symbol, row["open"], row["high"],
+                              row["low"], row["close"], row["volume"]) for row in rows]
         # L1: serve a recent identical window from memory before anything else.
         ttl = self._cache_ttl()
         cache_key = self._make_cache_key(instrument, interval, from_dt, to_dt, ttl) if ttl > 0 else None
@@ -339,7 +381,9 @@ class AngelOneHistoricalDataProvider:
 
         # L2: persistent daily store — serve frozen history from disk, fetch
         # only the moving trailing edge. This is what kills the cold-open burst.
-        if interval in _PERSISTABLE_INTERVALS and self._l2_enabled():
+        if self.market_store is not None and interval in _FETCH_DAYS:
+            bars = self._get_durable(instrument, from_dt, to_dt, interval)
+        elif interval in _PERSISTABLE_INTERVALS and self._l2_enabled():
             bars = self._get_daily_with_l2(instrument, from_dt, to_dt, interval)
         else:
             bars = self._fetch_network(instrument, from_dt, to_dt, interval)
@@ -347,6 +391,94 @@ class AngelOneHistoricalDataProvider:
         if cache_key is not None and bars:
             self._cache_put(cache_key, bars)
         return bars
+
+    def _get_durable(self, instrument, from_dt: datetime, to_dt: datetime, interval: str) -> list[MarketBar]:
+        store = self.market_store
+        key = instrument_key(instrument, interval)
+        start = exchange_time(from_dt).replace(second=0, microsecond=0)
+        end = exchange_time(to_dt).replace(second=0, microsecond=0) + MINUTE
+        today = exchange_time(datetime.now(timezone.utc)).replace(hour=0, minute=0, second=0, microsecond=0)
+        if interval == "ONE_DAY":
+            start = start.replace(hour=0, minute=0)
+            end = exchange_time(to_dt).replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)
+        if end <= start:
+            return []
+        rollup_minutes = {"FIVE_MINUTE": 5, "FIFTEEN_MINUTE": 15}.get(interval)
+        if rollup_minutes and end - start <= timedelta(days=31):
+            minute_key = instrument_key(instrument, "ONE_MINUTE")
+            aligned = start - timedelta(minutes=start.minute % rollup_minutes)
+            if not missing_ranges(aligned, end, store.coverage(minute_key, aligned, end)):
+                return [bar for bar in store.rollup(minute_key, aligned, end, rollup_minutes) if bar.timestamp >= start]
+        if not missing_ranges(start, end, store.coverage(key, start, end)):
+            return store.bars(key, start, end)
+        lock = self._series_locks[hash(key) % len(self._series_locks)]
+        lease = f"{account_key(self.settings.angel_one_client_code)}:candle-refresh:{hashlib.sha256(repr(key).encode()).hexdigest()}"
+        if not lock.acquire(timeout=5):
+            raise AngelRateLimited("rate_limited: candle refresh still in progress")
+        try:
+            with refresh_lease(lease) as acquired:
+                gaps = missing_ranges(start, end, store.coverage(key, start, end))
+                if gaps and not acquired:
+                    raise AngelRateLimited("rate_limited: candle refresh already in progress")
+                if gaps and interval == "ONE_DAY" and self._l2_enabled():
+                    # Seed the new store from the existing cache. Cover only
+                    # days with a known bar, leaving gaps for broker backfill.
+                    legacy, _ = self._l2_load(self._l2_file(*key[:2], interval), key[2])
+                    imported = []
+                    for bar in legacy:
+                        day = exchange_time(bar.timestamp).replace(hour=0, minute=0, second=0, microsecond=0)
+                        if day < today and any(left <= day < right for left, right in gaps):
+                            imported.append((day, bar))
+                    store.seed_daily(key, imported)
+                    gaps = missing_ranges(start, end, store.coverage(key, start, end))
+                for left, right in gaps:
+                    while left < right:
+                        stop = min(right, left + timedelta(days=_FETCH_DAYS[interval]))
+                        now = exchange_time(datetime.now(timezone.utc))
+                        if left > now:
+                            break
+                        day = left.replace(hour=0, minute=0)
+                        if left.weekday() >= 5 or (key[0] != "MCX" and not is_trading_day(left.date())):
+                            end_of_closure = min(stop, day + timedelta(days=max(1, 7 - left.weekday()) if left.weekday() >= 5 else 1))
+                            store.save_history(key, left, end_of_closure, [])
+                            left = end_of_closure
+                            continue
+                        request_end = min(stop - MINUTE, now)
+                        coverage_end = min(stop, now.replace(second=0, microsecond=0) + MINUTE)
+                        if interval == "ONE_DAY" and left >= today:
+                            coverage_end = stop
+                        fetched = [b for b in self._fetch_network(instrument, left, request_end, interval)
+                                   if left <= exchange_time(b.timestamp) < coverage_end]
+                        # Historical empty results expire so a broker data
+                        # outage cannot permanently mark a range as complete.
+                        refresh = self._l2_fresh_sec() if interval == "ONE_DAY" else 90
+                        if interval == "ONE_DAY":
+                            stable = today
+                        else:
+                            minutes = {"ONE_MINUTE": 1, "THREE_MINUTE": 3, "FIVE_MINUTE": 5, "TEN_MINUTE": 10,
+                                       "FIFTEEN_MINUTE": 15, "THIRTY_MINUTE": 30, "ONE_HOUR": 60}[interval]
+                            stable = now.replace(second=0, microsecond=0) - timedelta(minutes=2 * minutes)
+                        boundary = max(left, min(coverage_end, stable))
+                        if boundary > left:
+                            settled = [bar for bar in fetched if exchange_time(bar.timestamp) < boundary]
+                            store.save_history(key, left, boundary, settled, None if settled else now + timedelta(minutes=2))
+                        if coverage_end > boundary:
+                            current = [bar for bar in fetched if exchange_time(bar.timestamp) >= boundary]
+                            store.save_history(key, boundary, coverage_end, current, now + timedelta(seconds=refresh if current else 40))
+                        left = stop
+                return store.bars(key, start, end)
+        finally:
+            lock.release()
+
+    @staticmethod
+    def session_expired(response) -> bool:
+        return isinstance(response, dict) and str(response.get("errorcode")) in {"AG8001", "AG8002", "AG8003", "AB1010", "AB1011"}
+
+    def session(self, replace=None):
+        with self._session_lock:
+            if replace is not None and self._smart_api is replace:
+                self._smart_api = None
+            return self._smart_api or self._login()
 
     def _get_daily_with_l2(
         self,
@@ -403,10 +535,10 @@ class AngelOneHistoricalDataProvider:
         except ImportError as exc:
             raise RuntimeError("smartapi-python and pyotp are required for Angel One historical data") from exc
 
-        smart_api = SmartConnect(self.settings.angel_one_api_key)
+        smart_api = limit_sdk_requests(SmartConnect(self.settings.angel_one_api_key), self.settings.angel_one_client_code)
         # Serialized, distinct-window TOTP so concurrent logins never replay the
         # same code (which Angel rejects as AB1050). See auth_health.unique_totp.
-        totp = auth_health.unique_totp(self.settings.angel_one_totp_secret)
+        totp = auth_health.unique_totp(self.settings.angel_one_totp_secret, self.settings.angel_one_client_code)
         session = smart_api.generateSession(
             self.settings.angel_one_client_code,
             self.settings.angel_one_pin,

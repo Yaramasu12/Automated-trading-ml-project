@@ -49,6 +49,10 @@ from trading_platform.broker.capability_registry import BrokerCapabilityRegistry
 from trading_platform.broker.simulated import SimulatedBrokerClient
 from trading_platform.config import Settings, load_settings
 from trading_platform.data.angel_one_history import AngelOneHistoricalDataProvider
+from trading_platform.data.angel_quotes import AngelQuotes
+from trading_platform.data.angel_requests import background_requests, request_metrics, shared_redis
+from trading_platform.data.market_cache_store import MarketCacheStore
+from trading_platform.data.market_stream_bars import MarketStreamBars
 from trading_platform.data.angel_one_instruments import AngelOneInstrumentMasterProvider
 from trading_platform.data.instrument_master import build_default_universe
 from trading_platform.data.market_data import SyntheticDataProvider
@@ -274,6 +278,11 @@ class TradingRuntime:
                 "deliberately local/dev run."
             )
         logger.info("TradingDatabase backend=%s", self.db.backend)
+        self.market_quotes = None
+        self._stream_bars = None
+        self._chain_coverage: dict[str, dict] = {}
+        if self.db.backend == "postgres":
+            self.angel_one_history.market_store = MarketCacheStore(self.db)
         self.live_feed = LiveTickFeed(
             self.settings,
             get_protected_symbols=lambda: {
@@ -282,6 +291,12 @@ class TradingRuntime:
         )
         # Wire live Angel One prices into the paper broker so fills use real market prices
         self.paper_broker.set_live_feed(self.live_feed)
+        if self.settings.angel_one_configured and shared_redis() is not None:
+            self.market_quotes = AngelQuotes(self.angel_one_history, self.live_feed)
+            self.live_feed.add_handler(self.market_quotes.on_tick)
+        if self.settings.angel_one_configured and self.angel_one_history.market_store is not None:
+            self._stream_bars = MarketStreamBars(self.angel_one_history.market_store)
+            self.live_feed.add_handler(self._stream_bars.on_tick)
         # Holds `self` and reads instrument_master/decision_pipeline off it lazily
         # (both are REPLACED on instrument refresh) — constructed once, never
         # needs rebuilding in _rebuild_market_engines.
@@ -1768,6 +1783,9 @@ class TradingRuntime:
         if self.settings.auto_start_agent:
             self.agent.start()
             agent_started = True
+        self._market_cache_task = (
+            asyncio.create_task(self._flush_market_cache()) if self.market_quotes or self._stream_bars else None
+        )
         # Continuously sample equity to the DB so the equity curve is never blank
         # (previously written only on fills — empty whenever no new trade fills).
         import asyncio as _aio
@@ -1859,6 +1877,11 @@ class TradingRuntime:
         await self.scheduler.stop()
         await self.exit_manager.stop()
         self.live_feed.stop()
+        cache_task = getattr(self, "_market_cache_task", None)
+        if cache_task is not None:
+            cache_task.cancel()
+            await asyncio.gather(cache_task, return_exceptions=True)
+            await asyncio.to_thread(self._flush_market_cache_once)
         try:
             import os as _os
             _os.makedirs(self._model_dir, exist_ok=True)
@@ -2011,7 +2034,8 @@ class TradingRuntime:
         from_dt = datetime.fromisoformat(str(payload["from"]).replace("Z", "+00:00"))
         to_dt = datetime.fromisoformat(str(payload["to"]).replace("Z", "+00:00"))
         interval = str(payload.get("interval", "ONE_DAY"))
-        bars = self.angel_one_history.get_candles(instrument, from_dt, to_dt, interval)
+        with background_requests():
+            bars = self.angel_one_history.get_candles(instrument, from_dt, to_dt, interval)
         return {
             "symbol": symbol,
             "interval": interval,
@@ -3017,6 +3041,11 @@ class TradingRuntime:
         # (e.g. option premium unavailable). Filling at 0.00 pollutes the
         # ledger, fabricates P&L and can cascade into circuit breakers —
         # 50 zero-price paper fills observed 2026-07-14 before this gate.
+        if (opens_position and self.market_quotes is not None and intent.instrument.option_type is not None
+                and (intent.signal.strategy_name.startswith("short_vol_")
+                     or intent.signal.strategy_name in {"options_canary", "commodity_canary"})
+                and self.market_quotes.peek(intent.instrument) is None):
+            return FinalGateDecision.reject("fresh_option_quote_required", stage=gate_phase, details=common_details)
         if opens_position and (intent.limit_price or intent.signal.price or 0) <= 0:
             decision = FinalGateDecision.reject(
                 "no_valid_price",
@@ -3839,6 +3868,26 @@ class TradingRuntime:
             except Exception as exc:
                 note_swallowed("periodic_chain_capture", exc)
 
+    async def _flush_market_cache(self) -> None:
+        while True:
+            await asyncio.sleep(1)
+            await asyncio.to_thread(self._flush_market_cache_once)
+
+    def _flush_market_cache_once(self) -> None:
+        if self.market_quotes is not None:
+            self.market_quotes.flush()
+        if self._stream_bars is not None:
+            self._stream_bars.flush()
+
+    def market_cache_status(self) -> dict:
+        store = self.angel_one_history.market_store
+        return {
+            "requests": request_metrics(),
+            "quotes": self.market_quotes.status() if self.market_quotes else {},
+            "history": store.status() if store else {"backend": "local"},
+            "chain_coverage": dict(self._chain_coverage),
+        }
+
     def _warm_candle_cache_once(self) -> dict:
         """One patient pass of the candle-cache warmer: land the FIRST daily-bar
         fetch for each scan underlying so the decision path serves it from cache
@@ -3888,7 +3937,8 @@ class TradingRuntime:
                     continue
             try:
                 inst = pipeline.resolve_candle_instrument(underlying, today)
-                bars = history.get_candles(inst, from_dt, to_dt, "ONE_DAY")
+                with background_requests():
+                    bars = history.get_candles(inst, from_dt, to_dt, "ONE_DAY")
                 if bars and len(bars) >= min_bars:
                     if lock is not None and cache is not None:
                         with lock:
@@ -3977,6 +4027,11 @@ class TradingRuntime:
         just runs the sweep it is handed. Self-clearing: a clean pass leaves the
         cooldown at 0.
         """
+        if getattr(self, "market_quotes", None) is not None:
+            for result in self.options_chain_collector.capture_many(underlyings):
+                self._chain_coverage[result["underlying"]] = {**result, "attempted_at": now_ist().isoformat()}
+            return
+
         failures = 0
         for underlying in underlyings:
             try:
@@ -4862,7 +4917,20 @@ class TradingRuntime:
         return self._live_feed_service.live_feed_snapshot()
 
     def latest_tick(self, symbol: str) -> dict:
-        return self._live_feed_service.latest_tick(symbol)
+        tick = self._live_feed_service.latest_tick(symbol)
+        if tick.get("available") or self.market_quotes is None:
+            return tick
+        try:
+            instrument = self.instrument_master.get(symbol.upper())
+        except KeyError:
+            return tick
+        quote = self.market_quotes.peek(instrument)
+        if quote is None:
+            return tick
+        return {
+            "available": True, "symbol": instrument.symbol, "last_price": quote.price, "volume": quote.volume,
+            "timestamp": datetime.fromtimestamp(quote.feed_time, timezone.utc).isoformat(), "source": quote.source,
+        }
 
     # ------------------------------------------------------------------
     # Database
