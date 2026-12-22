@@ -71,7 +71,7 @@ Dashboard
 ## Local Commands
 
 ```bash
-python3 -m unittest discover -s tests
+python3 -m pytest tests/ -q
 npm --prefix hft_frontend test
 ```
 
@@ -134,7 +134,7 @@ docker compose --profile frontend up   # API + frontend
 
 ### Continuous integration
 
-GitHub Actions runs `python -m unittest discover -s tests` and
+GitHub Actions runs `python -m pytest tests/` and
 `npm test` + `npm run build` (in `hft_frontend/`) on every PR and on pushes
 to `develop` / `main`. The workflow lives at `.github/workflows/ci.yml`.
 

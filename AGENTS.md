@@ -14,7 +14,8 @@ pip install -r requirements.txt -c constraints.lock
 python -m pytest tests/ -q
 python -m pytest tests/test_runtime.py -q                 # one file
 python -m pytest tests/ -q -k "kill_switch"               # by keyword
-python -m unittest discover -s tests                      # exact CI invocation
+# CI also uses pytest. Do NOT use `unittest discover`: it skips tests/conftest.py's
+# DB isolation and writes test rows (even a tripped kill switch) into data/*.db
 
 # Run the API (port 8000)
 uvicorn trading_platform.api.app:app --reload

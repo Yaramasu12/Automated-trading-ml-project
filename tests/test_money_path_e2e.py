@@ -28,8 +28,10 @@ naked sale.
 from __future__ import annotations
 
 import asyncio
+import os
 import unittest
 from datetime import date
+from unittest import mock
 
 from trading_platform.api.runtime import TradingRuntime
 from trading_platform.domain.enums import (
@@ -65,7 +67,10 @@ def _option(symbol: str, strike: float, option_type: OptionType) -> Instrument:
 
 class MoneyPathGoldenE2ETests(unittest.TestCase):
     def _runtime(self) -> TradingRuntime:
-        rt = TradingRuntime()  # defaults to PAPER, no network, SimulatedBrokerClient
+        # EXECUTION_MODE defaults to BACKTEST; this test only saw PAPER when the
+        # developer's own .env set it. Pin it so the path under test is explicit.
+        with mock.patch.dict(os.environ, {"EXECUTION_MODE": "PAPER"}):
+            rt = TradingRuntime()  # PAPER, no network, SimulatedBrokerClient
         self.assertEqual(rt.execution_mode.value, "PAPER")
         for symbol, (strike, ot) in _LEGS.items():
             rt.instrument_master.instruments[symbol] = _option(symbol, strike, ot)

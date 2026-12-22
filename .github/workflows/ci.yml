@@ -45,7 +45,11 @@ jobs:
           ENABLE_QUANTUM_LAB: "false"
           ENABLE_MARL_LAB: "false"
           ENABLE_GOAL_GOVERNOR: "false"
-        run: python -m unittest discover -s tests -v
+        # pytest, not `unittest discover`: tests/conftest.py gives every test its
+        # own temp databases. unittest ignores conftest, so a kill switch tripped
+        # by one test persisted into data/trading.db and halted later tests. It
+        # also never collected the suite's pytest-style tests.
+        run: python -m pytest tests/ -v --timeout=300
 
   frontend:
     name: Frontend tests + build

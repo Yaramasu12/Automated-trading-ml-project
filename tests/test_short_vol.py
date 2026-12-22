@@ -957,6 +957,15 @@ class GoalGovernanceWiringTests(IvRankGateTests):
     reuses IvRankGateTests' full build() fixture (a realistic, entering
     condor) since this needs an actual decision.lots > 0 to scale."""
 
+    def setUp(self):
+        super().setUp()
+        # These tests exercise the governor itself, so pin it on: CI exports
+        # ENABLE_GOAL_GOVERNOR=false for the suite as a whole. The test for the
+        # disabled case overrides this locally.
+        patcher = mock.patch.dict(os.environ, {"ENABLE_GOAL_GOVERNOR": "true"})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def _governance(self, scaling_factor, phase):
         from trading_platform.goal.governance import GoalPhase
         state = SimpleNamespace(
