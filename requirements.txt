@@ -51,4 +51,4 @@ qdrant-client==1.19.0
 # this Windows dev box — constraints.lock still needs regenerating on the
 # reference Linux x86_64 environment before this is fully locked; do not
 # assume the transitive versions here are captured there yet.
-mcp[cli]==2.1.1
+mcp[cli]==2.2.0
