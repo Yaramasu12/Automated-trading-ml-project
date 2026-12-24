@@ -40,9 +40,11 @@ services:
     environment:
       POSTGRES_DB:       ${POSTGRES_DB:-trading}
       POSTGRES_USER:     ${POSTGRES_USER:-trading}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-trading_secret}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    # This computer only. It was open to the whole network with a default
+    # password that is printed in this public repo's history (fixed 2026-12-24).
     ports:
-      - "0.0.0.0:5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - timescaledb_data:/home/postgres/pgdata/data
       # REDESIGN §7 core OLTP tables + hypertables — additive, idempotent (IF NOT EXISTS)
@@ -173,7 +175,7 @@ services:
       - ENABLE_MARL_LAB=${ENABLE_MARL_LAB:-true}
       - ENABLE_GOAL_GOVERNOR=${ENABLE_GOAL_GOVERNOR:-true}
       # PostgreSQL connection — auto-activates the PostgreSQL backend in TradingDatabase
-      - DATABASE_URL=${DATABASE_URL:-postgresql://trading:trading_secret@timescaledb:5432/trading}
+      - DATABASE_URL=${DATABASE_URL:-postgresql://${POSTGRES_USER:-trading}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@timescaledb:5432/${POSTGRES_DB:-trading}}
       # PERSIST-1: fail CLOSED on the backend decision. With this explicit, a
       # cleared/edited DATABASE_URL makes the API refuse to start (RuntimeError
       # in runtime.py) instead of silently serving stale local SQLite — the
@@ -270,7 +272,7 @@ services:
       # serves /db/daily-pnl from — the job could succeed every single run
       # and the dashboard would still show zero rows forever, because it was
       # writing to a database nothing else ever reads.
-      - DATABASE_URL=${DATABASE_URL:-postgresql://trading:trading_secret@timescaledb:5432/trading}
+      - DATABASE_URL=${DATABASE_URL:-postgresql://${POSTGRES_USER:-trading}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@timescaledb:5432/${POSTGRES_DB:-trading}}
       # PERSIST-1: same fail-closed backend guard as trading-api — the EOD
       # ingest jobs above (nse/bse/mcx) write through TradingDatabase, so a
       # cleared DATABASE_URL must fail loudly, not silently write to a local
@@ -344,10 +346,10 @@ services:
     restart: unless-stopped
     environment:
       REDIS_HOSTS: local:redis:6379
-      HTTP_USER: saikumarynwm@gmail.com
-      HTTP_PASSWORD: admin
+      HTTP_USER: ${REDIS_COMMANDER_USER:-admin}
+      HTTP_PASSWORD: ${REDIS_COMMANDER_PASSWORD:-}
     ports:
-      - "0.0.0.0:8081:8081"
+      - "127.0.0.1:8081:8081"
     depends_on:
       - redis
     logging: *default-logging
@@ -358,15 +360,15 @@ services:
     profiles: ["research", "paper", "live"]
     restart: unless-stopped
     environment:
-      PGADMIN_DEFAULT_EMAIL: saikumarynwm@gmail.com
-      PGADMIN_DEFAULT_PASSWORD: admin
+      PGADMIN_DEFAULT_EMAIL: ${PGADMIN_EMAIL:-admin@example.com}
+      PGADMIN_DEFAULT_PASSWORD: ${PGADMIN_PASSWORD:-unused-in-desktop-mode}
       PGADMIN_CONFIG_SERVER_MODE: "False"
       # Local-only dev tool (bound to localhost, no real auth boundary to
       # protect) -- the master-password prompt on top of the login above
       # is pure friction here, not a meaningful second factor.
       PGADMIN_CONFIG_MASTER_PASSWORD_REQUIRED: "False"
     ports:
-      - "0.0.0.0:8082:80"
+      - "127.0.0.1:8082:80"
     volumes:
       - pgadmin_data:/var/lib/pgadmin
     depends_on:
