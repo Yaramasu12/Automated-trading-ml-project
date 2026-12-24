@@ -173,6 +173,18 @@ class SessionBaselineRollTests(unittest.TestCase):
             runtime._last_known_marks["RELIANCE"] = 60.0
             self.assertAlmostEqual(runtime._marked_equity_now(), at_entry - 400.0, places=2)
 
+    def test_checks_that_know_only_one_price_still_see_every_open_loss(self):
+        # The final gate, the scheduler and the goal phase pass at most the
+        # order's own symbol to mark_to_market().
+        runtime = TradingRuntime()
+        self._seed_position(runtime, "RELIANCE", 10, 100.0)
+        runtime._last_known_marks["RELIANCE"] = 60.0
+        now = datetime.now(timezone.utc)
+        self.assertAlmostEqual(runtime.portfolio.mark_to_market(now, {}).unrealized_pnl, -400.0, places=2)
+        # A price the caller does have always wins.
+        self.assertAlmostEqual(
+            runtime.portfolio.mark_to_market(now, {"RELIANCE": 110.0}).unrealized_pnl, 100.0, places=2)
+
     def test_position_marks_round_trip_and_drop_closed_positions(self):
         with tempfile.TemporaryDirectory() as tmp:
             db = TradingDatabase(Path(tmp) / "trading.db")

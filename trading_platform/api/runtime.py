@@ -643,9 +643,9 @@ class TradingRuntime:
         )
         self._options_service = self._build_options_service()
         self._live_feed_service = self._build_live_feed_service()
-        # Last real price per open position, stored in position_marks so a restart
-        # outside market hours does not value positions at their entry price.
-        self._last_known_marks: dict[str, float] = {}
+        # The ledger's last real price per open position, stored in position_marks
+        # so a restart outside market hours does not fall back to entry prices.
+        self._last_known_marks = self.portfolio.last_known_marks
         # IST date the daily-loss baseline belongs to (None until first set).
         self._session_baseline_date: date | None = None
         # live_feed and exit_manager are both constructed once and never

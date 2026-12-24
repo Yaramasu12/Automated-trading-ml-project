@@ -36,20 +36,23 @@ class PortfolioLedger:
         # restored directly in runtime.py's restore_state(), the same way
         # `cash` already is.
         self.realized_pnl = 0.0
+        # Last real price seen per open position, kept fresh by the runtime. Used
+        # for any position the caller of mark_to_market() has no price for: the
+        # old fallback, its entry price, hid every open loss from the checks that
+        # pass only the order's own symbol (final gate, scheduler, goal phase).
+        self.last_known_marks: dict[str, float] = {}
         # Protects trades list, positions dict, cash, and peak_equity against
         # concurrent mutation from broker-callback threads and the asyncio loop.
         self._lock = threading.Lock()
 
     def mark_to_market(self, timestamp: datetime, mark_prices: dict[str, float]) -> PortfolioSnapshot:
         with self._lock:
-            unrealized = 0.0
-            for symbol, position in self.positions.items():
-                mark = mark_prices.get(symbol, position.average_price)
-                unrealized += position.unrealized_pnl(mark)
-            equity = self.cash + sum(
-                position.market_value(mark_prices.get(symbol, position.average_price))
+            marks = {
+                symbol: mark_prices.get(symbol, self.last_known_marks.get(symbol, position.average_price))
                 for symbol, position in self.positions.items()
-            )
+            }
+            unrealized = sum(p.unrealized_pnl(marks[s]) for s, p in self.positions.items())
+            equity = self.cash + sum(p.market_value(marks[s]) for s, p in self.positions.items())
             self.peak_equity = max(self.peak_equity, equity)
             drawdown = 0.0 if self.peak_equity <= 0 else max(0.0, (self.peak_equity - equity) / self.peak_equity)
             self.equity_curve.append((timestamp, equity))
