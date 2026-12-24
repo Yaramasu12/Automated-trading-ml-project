@@ -187,21 +187,21 @@ export function Research() {
               <AreaChart data={series} margin={{ top: 6, right: 8, bottom: 0, left: 10 }}>
                 <defs>
                   <linearGradient id="px" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="0%" stopColor="#39c5cf" stopOpacity={0.35} />
-                    <stop offset="100%" stopColor="#39c5cf" stopOpacity={0} />
+                    <stop offset="0%" stopColor="#98502a" stopOpacity={0.35} />
+                    <stop offset="100%" stopColor="#98502a" stopOpacity={0} />
                   </linearGradient>
                 </defs>
-                <CartesianGrid stroke="#252c38" strokeDasharray="2 4" vertical={false} />
-                <XAxis dataKey="t" stroke="#6a7480" fontSize={10}
+                <CartesianGrid stroke="#383730" strokeDasharray="2 4" vertical={false} />
+                <XAxis dataKey="t" stroke="#5a6b5e" fontSize={10}
                        minTickGap={60} tickFormatter={(v) => String(v).slice(0, 7)} />
-                <YAxis stroke="#6a7480" fontSize={10} width={64}
+                <YAxis stroke="#5a6b5e" fontSize={10} width={64}
                        domain={['auto', 'auto']} tickFormatter={(v) => Number(v).toFixed(0)} />
                 <Tooltip
-                  contentStyle={{ background: '#0e131b', border: '1px solid #252c38',
+                  contentStyle={{ background: '#1d1c18', border: '1px solid #383730',
                                   borderRadius: 4, fontSize: 11 }}
                   formatter={(v: any) => [inr(Number(v)), 'Close']}
                 />
-                <Area type="monotone" dataKey="close" stroke="#39c5cf" strokeWidth={1.4}
+                <Area type="monotone" dataKey="close" stroke="#98502a" strokeWidth={1.4}
                       fill="url(#px)" isAnimationActive={false} />
               </AreaChart>
             </ResponsiveContainer>

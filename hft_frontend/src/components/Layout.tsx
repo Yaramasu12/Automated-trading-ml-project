@@ -1,10 +1,12 @@
 import { clsx } from 'clsx'
 import {
-  Activity,
+  CandlestickChart,
   BarChart2,
   BookOpen,
   Brain,
   ChevronRight,
+  ChevronDown,
+  LogOut,
   CircleDot,
   Cpu,
   GitBranch,
@@ -45,8 +47,8 @@ interface NavItem {
 const NAV: NavItem[] = [
   // ── Core ──────────────────────────────────────────────────────────────────
   { id: 'command-center', label: 'Command Center', shortLabel: 'Home', icon: <Gauge size={16} />, group: 'Core' },
-  { id: 'research',     label: 'Research',     shortLabel: 'Rsch', icon: <FlaskConical size={16} />, group: 'Core' },
-  { id: 'dashboard',    label: 'Dashboard',    shortLabel: 'Home',     icon: <LayoutDashboard size={16} />, group: 'Core' },
+  { id: 'research',     label: 'Research',     shortLabel: 'Research', icon: <FlaskConical size={16} />, group: 'Core' },
+  { id: 'dashboard',    label: 'Dashboard',    shortLabel: 'Dash',     icon: <LayoutDashboard size={16} />, group: 'Core' },
   { id: 'engine',       label: 'Engine',       shortLabel: 'Agent',    icon: <Bot size={16} />,             group: 'Core' },
   { id: 'execution',    label: 'Execution',    shortLabel: 'Orders',   icon: <GitBranch size={16} />,       group: 'Core' },
   { id: 'account',      label: 'Account',      shortLabel: 'Account',  icon: <Cpu size={16} />,             group: 'Core' },
@@ -90,15 +92,16 @@ function SidebarNavGroup({ group, items, activeView, navigate }: {
 }) {
   return (
     <div className="mb-1">
-      <div className="px-3 pb-1 pt-2 text-[9px] font-semibold uppercase tracking-widest text-gray-600">{group}</div>
+      <div className="px-3 pb-1.5 pt-3 text-[10px] font-semibold uppercase tracking-[.16em] text-ink-faint">{group}</div>
       {items.map((item) => (
         <button
           key={item.id}
+          aria-current={activeView === item.id ? 'page' : undefined}
           onClick={() => navigate(item.id)}
           className={clsx(
-            'w-full flex items-center gap-2.5 px-3 py-1.5 rounded-md text-xs transition-colors',
+            'w-full flex items-center gap-3 px-3 py-2 rounded-lg text-[13px] transition-colors',
             activeView === item.id
-              ? 'bg-brand-blue/15 text-brand-blue'
+              ? 'primary-control'
               : 'text-gray-400 hover:text-gray-200 hover:bg-surface-elevated',
           )}
         >
@@ -123,7 +126,8 @@ export function Layout({ children }: { children: ReactNode }) {
 
   const mode        = runtimeState?.execution_mode ?? '...'
   const killActive  = runtimeState?.kill_switch_active ?? false
-  const activeLabel = findNav(activeView).label
+  const current = findNav(activeView)
+  const [openGroup, setOpenGroup] = useState<string | null>(null)
   const marketStatus = liveFeed?.freshness?.market_status ?? null
 
   function toggleKillSwitch() {
@@ -131,71 +135,14 @@ export function Layout({ children }: { children: ReactNode }) {
   }
 
   function navigate(id: NavView) {
+    setOpenGroup(null)
     setActiveView(id)
     setDrawerOpen(false)
   }
 
   return (
-    <div className="flex h-screen bg-surface overflow-hidden">
+    <div className="workspace flex h-dvh overflow-hidden">
 
-      {/* ── DESKTOP SIDEBAR ──────────────────────────────────────────────────── */}
-      <aside className="hidden md:flex w-52 flex-shrink-0 flex-col border-r border-surface-border bg-surface-card">
-        {/* Logo */}
-        <div className="px-4 py-3 border-b border-surface-border">
-          <div className="flex items-center gap-2">
-            <div className="w-7 h-7 rounded-md bg-brand-blue/20 flex items-center justify-center">
-              <Activity size={14} className="text-brand-blue" />
-            </div>
-            <div>
-              <div className="text-xs font-bold text-gray-100 leading-none">AI Trading</div>
-              <div className="text-[10px] text-gray-500 mt-0.5">Angel One · NSE/BSE</div>
-            </div>
-          </div>
-        </div>
-
-        {/* Nav — grouped, scrollable */}
-        <nav className="flex-1 px-1.5 py-2 overflow-y-auto">
-          {GROUPS.map((group) => (
-            <SidebarNavGroup
-              key={group}
-              group={group}
-              items={NAV.filter(n => n.group === group)}
-              activeView={activeView}
-              navigate={navigate}
-            />
-          ))}
-        </nav>
-
-        {/* Status footer */}
-        <div className="px-3 py-3 border-t border-surface-border space-y-2">
-          <div className="flex items-center justify-between">
-            <span className="eyebrow">Feed</span>
-            <FreshnessBadge />
-          </div>
-          <div className="flex items-center justify-between">
-            <span className="eyebrow">Mode</span>
-            <div className="scale-90 origin-right">{execModeBadge(mode)}</div>
-          </div>
-          {monitoring && (
-            <div className="flex items-center justify-between">
-              <span className="eyebrow">Orders</span>
-              <span className="text-[10px] font-mono text-ink-muted">{monitoring.total_orders}</span>
-            </div>
-          )}
-          <button
-            onClick={() => {
-              void logout().then(() => window.location.reload())
-            }}
-            className="w-full flex items-center justify-between text-[10px] text-gray-500 hover:text-gray-300 transition-colors"
-            title="Sign out of the dashboard on this device"
-          >
-            <span className="uppercase tracking-wider">Session</span>
-            <span className="font-mono text-brand-green">SIGN OUT</span>
-          </button>
-        </div>
-      </aside>
-
-      {/* ── MOBILE DRAWER OVERLAY ────────────────────────────────────────────── */}
       {drawerOpen && (
         <div
           className="md:hidden fixed inset-0 z-40 bg-black/60 backdrop-blur-sm"
@@ -203,8 +150,10 @@ export function Layout({ children }: { children: ReactNode }) {
         />
       )}
       <aside
+        aria-hidden={!drawerOpen}
         className={clsx(
           'md:hidden fixed top-0 left-0 h-full w-64 z-50 flex flex-col',
+          !drawerOpen && 'invisible',
           'bg-surface-card border-r border-surface-border shadow-2xl',
           'transition-transform duration-300 ease-in-out',
           drawerOpen ? 'translate-x-0' : '-translate-x-full',
@@ -212,15 +161,16 @@ export function Layout({ children }: { children: ReactNode }) {
       >
         <div className="px-4 py-4 border-b border-surface-border flex items-center justify-between">
           <div className="flex items-center gap-2">
-            <div className="w-7 h-7 rounded-md bg-brand-blue/20 flex items-center justify-center">
-              <Activity size={14} className="text-brand-blue" />
+            <div className="w-9 h-9 rounded-xl primary-control flex items-center justify-center">
+              <CandlestickChart size={22} />
             </div>
             <div>
-              <div className="text-xs font-bold text-gray-100 leading-none">AI Trading</div>
+              <div className="text-base tracking-tight font-bold text-ink leading-none">AI Trading</div>
               <div className="text-[10px] text-gray-500 mt-0.5">Angel One · NSE/BSE</div>
             </div>
           </div>
           <button
+            aria-label="Close menu"
             onClick={() => setDrawerOpen(false)}
             className="p-1.5 rounded-md text-gray-400 hover:text-gray-200 hover:bg-surface-elevated"
           >
@@ -228,7 +178,7 @@ export function Layout({ children }: { children: ReactNode }) {
           </button>
         </div>
 
-        <nav className="flex-1 px-1.5 py-2 overflow-y-auto">
+        <nav className="flex-1 px-3 py-2 overflow-y-auto">
           {GROUPS.map((group) => (
             <SidebarNavGroup
               key={group}
@@ -262,12 +212,16 @@ export function Layout({ children }: { children: ReactNode }) {
             {killActive ? 'KILL SWITCH ACTIVE' : 'Kill Switch OFF'}
           </button>
         </div>
+          <button className="flex items-center justify-center gap-2 border-t border-surface-border p-3 text-sm"
+                  onClick={() => void logout().then(() => window.location.reload())}>
+            <LogOut size={15} /> Sign out
+          </button>
       </aside>
 
       {/* ── MAIN CONTENT AREA ────────────────────────────────────────────────── */}
       <div className="flex-1 flex flex-col min-w-0">
         {/* Top status bar */}
-        <header className="h-14 flex-shrink-0 flex items-center justify-between gap-3 px-4 border-b border-surface-border bg-surface-card/80 backdrop-blur-md">
+        <header className="h-[72px] flex-shrink-0 flex items-center justify-between gap-3 px-4 border-b border-surface-border relative z-30 bg-surface-card">
           <div className="flex items-center gap-3 min-w-0">
             <button
               className="md:hidden p-1.5 -ml-1 rounded-md text-ink-muted hover:text-ink active:bg-surface-elevated"
@@ -276,9 +230,39 @@ export function Layout({ children }: { children: ReactNode }) {
             >
               <Menu size={18} />
             </button>
-            <div className="min-w-0">
-              <div className="text-sm font-semibold text-ink leading-none truncate">{activeLabel}</div>
-              <div className="mt-1 hidden sm:flex items-center gap-1.5 text-[10px] text-ink-faint font-mono">
+            <button aria-label="Command Center" onClick={() => navigate('command-center')} className="hidden items-center gap-2 md:flex">
+              <span className="primary-control grid h-9 w-9 place-items-center rounded-xl">
+                <CandlestickChart size={21} />
+              </span>
+              <span className="hidden text-lg font-bold tracking-tight xl:inline">AI Trading</span>
+            </button>
+            <div className="min-w-0 md:hidden">
+              <div className="truncate text-sm font-semibold">{current.label}</div>
+            </div>
+            <nav aria-label="Workspace" className="hidden items-center gap-1 md:flex"
+                 onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget)) setOpenGroup(null) }}
+                 onKeyDown={e => { if (e.key === 'Escape') setOpenGroup(null) }}>
+              {GROUPS.map(group => (
+                <div key={group} className="relative">
+                  <button aria-expanded={openGroup === group}
+                          onClick={() => setOpenGroup(openGroup === group ? null : group)}
+                          className={clsx('flex items-center gap-1 rounded-full px-2 py-2 text-xs font-semibold lg:px-4 lg:text-sm',
+                            current.group === group ? 'bg-[#dcecd9] text-brand-green' : 'text-ink-muted hover:bg-surface-elevated')}>
+                    {group === 'Core' ? 'Workspace' : group} <ChevronDown size={13} />
+                  </button>
+                  {openGroup === group && (
+                    <div className="absolute left-0 top-full mt-2 w-56 rounded-2xl border border-surface-border bg-surface-card p-2 shadow-xl">
+                      <SidebarNavGroup group={group} items={NAV.filter(item => item.group === group)}
+                                       activeView={activeView} navigate={navigate} />
+                    </div>
+                  )}
+                </div>
+              ))}
+            </nav>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <div className="hidden 2xl:flex items-center gap-1.5 text-[11px] text-ink-faint font-mono">
                 <CircleDot
                   size={9}
                   className={monitoring?.status === 'HEALTHY' ? 'text-brand-green' : 'text-brand-yellow'}
@@ -286,36 +270,49 @@ export function Layout({ children }: { children: ReactNode }) {
                 <span>{monitoring?.status ?? 'CONNECTING'}</span>
                 <span className="text-surface-border-strong">·</span>
                 <span>{monitoring?.average_latency_ms != null ? `${monitoring.average_latency_ms.toFixed(1)}ms` : '—'}</span>
-              </div>
             </div>
-          </div>
-
-          <div className="flex items-center gap-2">
             {marketStatus && (
-              <span className="hidden lg:inline text-[11px] text-ink-muted font-mono">{marketStatus}</span>
+              <span className="hidden 2xl:inline text-[11px] text-ink-muted font-mono">{marketStatus}</span>
             )}
             <FreshnessBadge />
-            <div className="hidden sm:block scale-95 origin-right">{execModeBadge(mode)}</div>
+            <div className="hidden lg:block scale-95 origin-right">{execModeBadge(mode)}</div>
             <button
               onClick={toggleKillSwitch}
               className={clsx(
                 'flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition-all',
                 killActive
                   ? 'bg-brand-red/20 border-brand-red/50 text-brand-red'
-                  : 'bg-surface-elevated border-surface-border text-ink-muted hover:text-ink hover:border-surface-border-strong',
+                  : 'bg-brand-red/10 border-brand-red/50 text-brand-red hover:bg-brand-red/20',
               )}
+              aria-label={killActive ? 'Kill switch active' : 'Halt all new entries'}
               title={killActive ? 'Kill switch is ACTIVE — no new entries' : 'Halt all new entries'}
             >
               <Power size={12} />
               <span className="hidden sm:inline">{killActive ? 'KILL ACTIVE' : 'Kill Switch'}</span>
             </button>
+            <button className="hidden rounded-full border border-surface-border p-2 hover:bg-surface-elevated md:block"
+                    title="Sign out" aria-label="Sign out"
+                    onClick={() => void logout().then(() => window.location.reload())}>
+              <LogOut size={16} />
+            </button>
           </div>
         </header>
+        <div className="hidden items-center justify-between border-b border-surface-border bg-surface-card px-6 py-2 text-xs text-ink-muted md:flex">
+          <div className="flex items-center gap-2">
+            <span>Angel One</span><ChevronRight size={12} />
+            <span>{current.group}</span><ChevronRight size={12} />
+            <strong className="text-ink">{current.label}</strong>
+          </div>
+          <div className="flex items-center gap-3">
+            {monitoring && <span>Orders {monitoring.total_orders}</span>}
+            <span className="xl:hidden">{monitoring?.status ?? 'CONNECTING'}</span>
+          </div>
+        </div>
 
         {/* Page content */}
-        <main className="flex-1 overflow-y-auto p-4 md:p-6 pb-20 md:pb-6 animate-fade-in">
+        <main className="min-h-0 flex-1 overflow-y-auto px-4 pt-5 pb-24 md:px-8 md:py-7">
           <StaleBanner className="mb-4" />
-          {children}
+          <div className="mx-auto max-w-[1600px]">{children}</div>
         </main>
       </div>
 
@@ -325,24 +322,25 @@ export function Layout({ children }: { children: ReactNode }) {
           {BOTTOM_TABS.map((item) => (
             <button
               key={item.id}
+              aria-current={activeView === item.id ? 'page' : undefined}
               onClick={() => navigate(item.id)}
               className={clsx(
-                'flex flex-col items-center gap-0.5 px-3 py-2 rounded-lg transition-colors min-w-0 flex-1',
+                'flex flex-col items-center gap-0.5 px-0.5 py-2 rounded-lg transition-colors min-w-0 flex-1',
                 activeView === item.id
-                  ? 'text-brand-blue bg-brand-blue/10'
+                  ? 'text-brand-gold bg-brand-green/10'
                   : 'text-gray-500 active:bg-surface-elevated',
               )}
             >
               {item.icon}
-              <span className="text-[9px] font-medium truncate">{item.shortLabel ?? item.label}</span>
+              <span className="text-[10px] font-medium truncate">{item.shortLabel ?? item.label}</span>
             </button>
           ))}
           <button
             onClick={() => setDrawerOpen(true)}
             className={clsx(
-              'flex flex-col items-center gap-0.5 px-3 py-2 rounded-lg transition-colors min-w-0 flex-1',
+              'flex flex-col items-center gap-0.5 px-0.5 py-2 rounded-lg transition-colors min-w-0 flex-1',
               !BOTTOM_TABS.find(t => t.id === activeView)
-                ? 'text-brand-blue bg-brand-blue/10'
+                ? 'text-brand-gold bg-brand-green/10'
                 : 'text-gray-500 active:bg-surface-elevated',
             )}
           >

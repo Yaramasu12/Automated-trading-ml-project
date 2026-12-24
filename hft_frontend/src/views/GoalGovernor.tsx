@@ -19,11 +19,11 @@ import { fmtDate, inr, pct } from '../utils'
 import type { DailyPnl, TargetProgress } from '../types'
 
 const TOOLTIP_STYLE = {
-  backgroundColor: '#161b22',
-  border: '1px solid #30363d',
+  backgroundColor: '#fffffd',
+  border: '1px solid #dce2d7',
   borderRadius: 6,
   fontSize: 12,
-  color: '#e6edf3',
+  color: '#172c20',
 }
 
 function recommendationColor(value?: string): 'green' | 'red' | 'yellow' {
@@ -135,9 +135,9 @@ export function GoalGovernor() {
                       <stop offset="95%" stopColor="#3fb950" stopOpacity={0.02} />
                     </linearGradient>
                   </defs>
-                  <CartesianGrid stroke="#30363d" strokeDasharray="3 3" vertical={false} />
-                  <XAxis dataKey="date" tick={{ fill: '#8b949e', fontSize: 11 }} axisLine={false} tickLine={false} />
-                  <YAxis tick={{ fill: '#8b949e', fontSize: 11 }} axisLine={false} tickLine={false} tickFormatter={(v) => `${Number(v) / 1000}k`} />
+                  <CartesianGrid stroke="#dce2d7" strokeDasharray="3 3" vertical={false} />
+                  <XAxis dataKey="date" tick={{ fill: '#566557', fontSize: 11 }} axisLine={false} tickLine={false} />
+                  <YAxis tick={{ fill: '#566557', fontSize: 11 }} axisLine={false} tickLine={false} tickFormatter={(v) => `${Number(v) / 1000}k`} />
                   <Tooltip contentStyle={TOOLTIP_STYLE} formatter={(v: number) => [inr(v), 'Cumulative P&L']} />
                   <Area type="monotone" dataKey="cumulative" stroke="#3fb950" fill="url(#goalPnl)" strokeWidth={2} />
                 </AreaChart>

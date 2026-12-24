@@ -255,7 +255,7 @@ export function Risk() {
             },
             {
               key: 'symbol', label: 'Symbol',
-              render: (v) => <span className="text-brand-blue font-semibold">{v ? String(v) : '—'}</span>,
+              render: (v) => <span className="text-brand-gold font-semibold">{v ? String(v) : '—'}</span>,
             },
             {
               key: 'event_type', label: 'Type',

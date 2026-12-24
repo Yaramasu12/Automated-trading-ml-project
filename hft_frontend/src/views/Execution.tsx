@@ -115,7 +115,7 @@ function PortfolioBar({ p }: { p: LivePortfolioMetrics }) {
         // already-scaled value by 100 again). See Dashboard.tsx's
         // latestDrawdown comment for the full root cause.
         { label: 'Drawdown', value: pct(p.drawdown), color: p.drawdown > 5 ? 'text-brand-red' : 'text-ink-muted' },
-        { label: 'Open Positions', value: String(p.open_positions), color: 'text-brand-blue' },
+        { label: 'Open Positions', value: String(p.open_positions), color: 'text-brand-gold' },
       ].map(m => (
         <div key={m.label} className="bg-surface-card border border-surface-border rounded-xl p-3 shadow-card">
           <p className="eyebrow mb-1">{m.label}</p>
@@ -151,7 +151,7 @@ function PositionsTable({ positions }: { positions: LivePosition[] }) {
   }
 
   const rows = positions.map(p => ({
-    symbol:         <span className="font-mono text-brand-blue text-xs">{p.symbol}</span>,
+    symbol:         <span className="font-mono text-brand-gold text-xs">{p.symbol}</span>,
     side:           <SideBadge side={p.side} />,
     quantity:       <span className="font-mono text-xs">{p.quantity}</span>,
     average_price:  <span className="font-mono text-xs">{inr(p.average_price)}</span>,
@@ -185,7 +185,7 @@ function FillsTable({ trades }: { trades: Trade[] }) {
 
   const rows = trades.map(t => ({
     ts:       <span className="text-xs text-ink-faint font-mono">{fmtDateTime(t.timestamp ?? t.ts)}</span>,
-    symbol:   <span className="font-mono text-brand-blue text-xs">{t.symbol}</span>,
+    symbol:   <span className="font-mono text-brand-gold text-xs">{t.symbol}</span>,
     side:     <SideBadge side={t.side} />,
     quantity: <span className="font-mono text-xs">{t.quantity}</span>,
     price:    <span className="font-mono text-xs">{inr(t.price)}</span>,
@@ -256,7 +256,7 @@ function OmsPanel({ events }: { events: unknown[] }) {
       {events.slice(0, 20).map((e: any, i) => (
         <div key={i} className="flex items-center gap-2 text-xs px-3 py-1.5 bg-surface-inset rounded-lg border border-surface-border flex-wrap">
           <span className={clsx('w-2 h-2 rounded-full flex-shrink-0', omsDotColor(String(e.event_type ?? '')))} />
-          <span className="font-mono text-brand-blue">{e.symbol ?? e.order_id ?? '—'}</span>
+          <span className="font-mono text-brand-gold">{e.symbol ?? e.order_id ?? '—'}</span>
           <span className="text-ink-faint">{e.side ?? ''}</span>
           <span className="text-ink-muted">{e.event_type ?? ''}</span>
           {e.fill_price != null && <span className="font-mono text-ink-muted">@ {inr(e.fill_price)}</span>}

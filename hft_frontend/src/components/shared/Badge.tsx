@@ -14,9 +14,9 @@ const variantMap: Record<Variant, string> = {
   green: 'bg-brand-green/12 text-brand-green border-brand-green/25',
   red: 'bg-brand-red/12 text-brand-red border-brand-red/25',
   yellow: 'bg-brand-yellow/12 text-brand-yellow border-brand-yellow/25',
-  blue: 'bg-brand-blue/12 text-brand-blue border-brand-blue/25',
+  blue: 'bg-brand-gold/12 text-brand-gold border-brand-gold/25',
   purple: 'bg-brand-purple/12 text-brand-purple border-brand-purple/25',
-  cyan: 'bg-brand-cyan/12 text-brand-cyan border-brand-cyan/25',
+  cyan: 'bg-brand-peach/12 text-brand-peach border-brand-peach/25',
   orange: 'bg-brand-orange/12 text-brand-orange border-brand-orange/25',
   gray: 'bg-surface-inset text-ink-muted border-surface-border-strong',
 }
@@ -25,9 +25,9 @@ const dotColor: Record<Variant, string> = {
   green: 'bg-brand-green',
   red: 'bg-brand-red',
   yellow: 'bg-brand-yellow',
-  blue: 'bg-brand-blue',
+  blue: 'bg-brand-gold',
   purple: 'bg-brand-purple',
-  cyan: 'bg-brand-cyan',
+  cyan: 'bg-brand-peach',
   orange: 'bg-brand-orange',
   gray: 'bg-ink-faint',
 }

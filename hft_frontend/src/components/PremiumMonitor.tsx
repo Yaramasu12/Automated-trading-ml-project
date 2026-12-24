@@ -41,7 +41,7 @@ export function PremiumMonitor() {
       <CardHeader
         title="Vol Premium Monitor"
         subtitle="Each index's own implied-vol premium vs. its walk-forward research threshold — reporting only"
-        icon={<Gauge className="w-4 h-4 text-brand-blue" />}
+        icon={<Gauge className="w-4 h-4 text-brand-gold" />}
         action={
           <button onClick={load} className="text-ink-muted hover:text-ink" title="Refresh">
             {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <RefreshCw className="w-4 h-4" />}

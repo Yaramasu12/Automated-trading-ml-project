@@ -6,10 +6,10 @@ type Accent = 'green' | 'red' | 'blue' | 'yellow' | 'purple' | 'cyan' | 'orange'
 const accentText: Record<Accent, string> = {
   green: 'text-brand-green',
   red: 'text-brand-red',
-  blue: 'text-brand-blue',
+  blue: 'text-brand-gold',
   yellow: 'text-brand-yellow',
   purple: 'text-brand-purple',
-  cyan: 'text-brand-cyan',
+  cyan: 'text-brand-peach',
   orange: 'text-brand-orange',
   gray: 'text-ink-muted',
 }
@@ -17,10 +17,10 @@ const accentText: Record<Accent, string> = {
 const accentBg: Record<Accent, string> = {
   green: 'bg-brand-green/10 border-brand-green/20',
   red: 'bg-brand-red/10 border-brand-red/20',
-  blue: 'bg-brand-blue/10 border-brand-blue/20',
+  blue: 'bg-brand-gold/10 border-brand-gold/20',
   yellow: 'bg-brand-yellow/10 border-brand-yellow/20',
   purple: 'bg-brand-purple/10 border-brand-purple/20',
-  cyan: 'bg-brand-cyan/10 border-brand-cyan/20',
+  cyan: 'bg-brand-peach/10 border-brand-peach/20',
   orange: 'bg-brand-orange/10 border-brand-orange/20',
   gray: 'bg-surface-card border-surface-border',
 }
@@ -40,7 +40,7 @@ export function PageHeader({
     <div className="flex flex-wrap items-start justify-between gap-3 mb-1">
       <div className="flex items-center gap-3 min-w-0">
         {icon && (
-          <div className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-xl bg-surface-card border border-surface-border text-brand-blue">
+          <div className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-xl bg-surface-card border border-surface-border text-brand-gold">
             {icon}
           </div>
         )}
@@ -96,10 +96,10 @@ export function ProgressBar({
   const fill: Record<Accent, string> = {
     green: 'bg-brand-green',
     red: 'bg-brand-red',
-    blue: 'bg-brand-blue',
+    blue: 'bg-brand-gold',
     yellow: 'bg-brand-yellow',
     purple: 'bg-brand-purple',
-    cyan: 'bg-brand-cyan',
+    cyan: 'bg-brand-peach',
     orange: 'bg-brand-orange',
     gray: 'bg-surface-border-strong',
   }

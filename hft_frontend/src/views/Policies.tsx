@@ -22,9 +22,9 @@ const STATUS_COLOR: Record<PolicyStatus, string> = {
 }
 
 const STATUS_ACTIVE_CLASS: Record<PolicyStatus, string> = {
-  research:      'bg-brand-blue/20 border-brand-blue/40 text-brand-blue',
+  research:      'bg-brand-gold/20 border-brand-gold/40 text-brand-gold',
   shadow:        'bg-brand-yellow/20 border-brand-yellow/40 text-brand-yellow',
-  paper:         'bg-brand-cyan/20 border-brand-cyan/40 text-brand-cyan',
+  paper:         'bg-brand-peach/20 border-brand-peach/40 text-brand-peach',
   live_canary:   'bg-brand-orange/20 border-brand-orange/40 text-brand-orange',
   live_approved: 'bg-brand-green/20 border-brand-green/40 text-brand-green',
   disabled:      'bg-gray-700/40 border-gray-600/40 text-ink-muted',
@@ -175,7 +175,7 @@ export function Policies() {
           className={clsx(
             'px-3 py-1.5 rounded-md text-xs font-medium border transition-colors',
             filterStatus === 'all'
-              ? 'bg-brand-cyan/15 border-brand-cyan/30 text-brand-cyan'
+              ? 'bg-brand-peach/15 border-brand-peach/30 text-brand-peach'
               : 'text-ink-muted hover:text-ink border-transparent',
           )}
         >
@@ -188,7 +188,7 @@ export function Policies() {
             className={clsx(
               'px-3 py-1.5 rounded-md text-xs font-medium border transition-colors capitalize',
               filterStatus === stage
-                ? 'bg-brand-cyan/15 border-brand-cyan/30 text-brand-cyan'
+                ? 'bg-brand-peach/15 border-brand-peach/30 text-brand-peach'
                 : 'text-ink-muted hover:text-ink border-transparent',
             )}
           >
@@ -252,7 +252,7 @@ export function Policies() {
                               i < stageIdx
                                 ? 'bg-brand-green/20 border-brand-green/30 text-brand-green'
                                 : i === stageIdx
-                                  ? 'bg-brand-cyan/20 border-brand-cyan/30 text-brand-cyan'
+                                  ? 'bg-brand-peach/20 border-brand-peach/30 text-brand-peach'
                                   : 'bg-surface-elevated border-surface-border text-ink-faint',
                             )}>
                               {i < stageIdx
@@ -276,7 +276,7 @@ export function Policies() {
                         <button
                           onClick={() => handlePromote(policy)}
                           disabled={promoting[policy.policy_id] || gate?.approved === false}
-                          className="flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-brand-blue/15 border border-brand-blue/30 text-brand-blue text-xs font-medium hover:bg-brand-blue/25 disabled:opacity-50 transition-colors"
+                          className="flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-brand-gold/15 border border-brand-gold/30 text-brand-gold text-xs font-medium hover:bg-brand-gold/25 disabled:opacity-50 transition-colors"
                         >
                           {promoting[policy.policy_id] ? <Loader2 size={11} className="animate-spin" /> : <TrendingUp size={11} />}
                           Promote → {nextStatus.replace('_', ' ')}

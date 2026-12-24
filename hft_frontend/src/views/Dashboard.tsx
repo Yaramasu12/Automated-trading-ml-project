@@ -65,11 +65,11 @@ type DashboardTick = {
 }
 
 const TOOLTIP_STYLE = {
-  backgroundColor: '#161b22',
-  border: '1px solid #30363d',
+  backgroundColor: '#fffffd',
+  border: '1px solid #dce2d7',
   borderRadius: 6,
   fontSize: 12,
-  color: '#e6edf3',
+  color: '#172c20',
 }
 
 function finiteNumber(value: unknown): number | null {
@@ -305,7 +305,7 @@ export function Dashboard() {
   const tradeColumns = [
     {
       key: 'symbol', label: 'Symbol',
-      render: (_: unknown, r: Trade) => <span className="text-brand-blue font-semibold">{r.symbol}</span>,
+      render: (_: unknown, r: Trade) => <span className="text-brand-gold font-semibold">{r.symbol}</span>,
     },
     {
       key: 'side', label: 'Side',
@@ -390,7 +390,7 @@ export function Dashboard() {
         {/* Portfolio */}
         <div className="bg-surface-card border border-surface-border rounded-lg p-3 space-y-1.5">
           <div className="text-[10px] text-ink-faint uppercase tracking-wider font-semibold">Portfolio</div>
-          <div className="text-sm font-bold font-mono text-brand-blue">{inr(latestEquity)}</div>
+          <div className="text-sm font-bold font-mono text-brand-gold">{inr(latestEquity)}</div>
           <div className={clsx('text-[10px] font-mono', latestDrawdown > 5 ? 'text-brand-red' : 'text-ink-faint')}>
             DD: {pct(latestDrawdown)}
           </div>
@@ -424,7 +424,7 @@ export function Dashboard() {
             color: 'purple',
           },
           {
-            icon: <Zap size={13} className="text-brand-blue" />,
+            icon: <Zap size={13} className="text-brand-gold" />,
             label: 'Neural Lab',
             phase: 'Phase 3',
             enabled: neuralStatus?.enabled,
@@ -599,22 +599,22 @@ export function Dashboard() {
                 <AreaChart data={equityCurve} margin={{ top: 4, right: 8, bottom: 0, left: 0 }}>
                   <defs>
                     <linearGradient id="eqGrad" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="5%"  stopColor="#58a6ff" stopOpacity={0.3} />
-                      <stop offset="95%" stopColor="#58a6ff" stopOpacity={0} />
+                      <stop offset="5%"  stopColor="#186843" stopOpacity={0.3} />
+                      <stop offset="95%" stopColor="#186843" stopOpacity={0} />
                     </linearGradient>
                   </defs>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#30363d" vertical={false} />
+                  <CartesianGrid strokeDasharray="3 3" stroke="#dce2d7" vertical={false} />
                   <XAxis
                     dataKey="recorded_at"
                     tickFormatter={(v) => fmtDate(v)}
-                    tick={{ fill: '#6e7681', fontSize: 10 }}
+                    tick={{ fill: '#58695c', fontSize: 10 }}
                     axisLine={false}
                     tickLine={false}
                     interval="preserveStartEnd"
                   />
                   <YAxis
                     tickFormatter={(v: number) => `₹${(v / 100000).toFixed(0)}L`}
-                    tick={{ fill: '#6e7681', fontSize: 10 }}
+                    tick={{ fill: '#58695c', fontSize: 10 }}
                     axisLine={false}
                     tickLine={false}
                     width={52}
@@ -627,7 +627,7 @@ export function Dashboard() {
                   <Area
                     type="monotone"
                     dataKey={(point: EquityCurvePoint) => point.capital_adjusted_equity ?? point.equity}
-                    stroke="#58a6ff"
+                    stroke="#186843"
                     strokeWidth={2}
                     fill="url(#eqGrad)"
                     dot={false}
@@ -651,23 +651,23 @@ export function Dashboard() {
             ) : (
               <ResponsiveContainer width="100%" height="100%">
                 <BarChart data={dailyPnl} margin={{ top: 4, right: 8, bottom: 0, left: 0 }}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#30363d" vertical={false} />
+                  <CartesianGrid strokeDasharray="3 3" stroke="#dce2d7" vertical={false} />
                   <XAxis
                     dataKey="trade_date"
                     tickFormatter={(v) => fmtDate(v).slice(0, 6)}
-                    tick={{ fill: '#6e7681', fontSize: 9 }}
+                    tick={{ fill: '#58695c', fontSize: 9 }}
                     axisLine={false}
                     tickLine={false}
                     interval={4}
                   />
                   <YAxis
                     tickFormatter={(v: number) => `${v >= 0 ? '+' : ''}${(v / 1000).toFixed(0)}k`}
-                    tick={{ fill: '#6e7681', fontSize: 9 }}
+                    tick={{ fill: '#58695c', fontSize: 9 }}
                     axisLine={false}
                     tickLine={false}
                     width={40}
                   />
-                  <ReferenceLine y={0} stroke="#30363d" strokeWidth={1} />
+                  <ReferenceLine y={0} stroke="#dce2d7" strokeWidth={1} />
                   <Tooltip
                     contentStyle={TOOLTIP_STYLE}
                     formatter={(v: number) => [inr(v), 'Realized P&L']}
@@ -696,11 +696,11 @@ export function Dashboard() {
               <span className="text-xs text-ink-muted">
                 {inr(equityChange)} equity change toward {inr(targetProgress.annual_target)} target
               </span>
-              <span className="text-xs font-mono text-brand-blue font-bold">{progressPct.toFixed(1)}%</span>
+              <span className="text-xs font-mono text-brand-gold font-bold">{progressPct.toFixed(1)}%</span>
             </div>
             <div className="h-2.5 bg-surface-elevated rounded-full overflow-hidden">
               <div
-                className="h-full bg-gradient-to-r from-brand-blue to-brand-cyan rounded-full transition-all duration-500"
+                className="h-full bg-gradient-to-r from-brand-gold to-brand-peach rounded-full transition-all duration-500"
                 style={{ width: `${progressPct}%` }}
               />
             </div>
@@ -763,8 +763,8 @@ export function Dashboard() {
 
       {/* ── Onboarding Guide ─────────────────────────────────────────────────── */}
       {isSystemFresh && (
-        <div className="bg-indigo-950/30 border border-indigo-800/50 rounded-lg p-4">
-          <h3 className="text-sm font-semibold text-indigo-300 mb-3">Welcome — No trading data yet</h3>
+        <div className="bg-amber-950/30 border border-amber-800/50 rounded-lg p-4">
+          <h3 className="text-sm font-semibold text-brand-yellow mb-3">Welcome — No trading data yet</h3>
           <p className="text-xs text-ink-muted mb-3">
             This dashboard shows live P&L, equity curve, and trade history once the engine has run.
           </p>
@@ -775,7 +775,7 @@ export function Dashboard() {
               { step: '3', title: 'Come back here', desc: 'After trades execute (paper mode), this dashboard populates with equity curve, P&L bars, and trade history.' },
             ].map(({ step, title, desc }) => (
               <div key={step} className="flex gap-3">
-                <span className="w-6 h-6 rounded-full bg-indigo-700 text-indigo-100 flex items-center justify-center text-xs font-bold shrink-0 mt-0.5">{step}</span>
+                <span className="w-6 h-6 rounded-full bg-amber-700 text-amber-100 flex items-center justify-center text-xs font-bold shrink-0 mt-0.5">{step}</span>
                 <div>
                   <div className="text-xs font-semibold text-ink">{title}</div>
                   <div className="text-[11px] text-ink-faint mt-0.5">{desc}</div>

@@ -203,7 +203,7 @@ export function Tournament() {
           <Table<StrategyScore>
             columns={[
               { key: 'rank', label: '#', align: 'right' },
-              { key: 'strategy_name', label: 'Strategy', render: (v, row) => <span className={row.rank === 1 ? 'text-brand-green font-semibold' : 'text-brand-blue'}>{String(v)}</span> },
+              { key: 'strategy_name', label: 'Strategy', render: (v, row) => <span className={row.rank === 1 ? 'text-brand-green font-semibold' : 'text-brand-gold'}>{String(v)}</span> },
               { key: 'family', label: 'Family' },
               { key: 'score', label: 'Score', align: 'right', render: (v) => <span className={scoreText(Number(v))}>{Number(v).toFixed(1)}</span> },
               { key: 'trade_count', label: 'Trades', align: 'right' },

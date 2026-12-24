@@ -4,37 +4,42 @@ export default {
   theme: {
     extend: {
       colors: {
+        gray: {
+          100: '#192b21', 200: '#283a30', 300: '#35473c', 400: '#4a594f',
+          500: '#5e6a61', 600: '#6c776e', 700: '#bbc4b9', 800: '#e1e5dc',
+          900: '#f7f8f4', 950: '#fffefb',
+        },
         surface: {
-          DEFAULT: '#0b0e14',   // app background (deepened for more card contrast)
-          card: '#131822',      // default card
-          elevated: '#1a2029',  // raised card / hover
-          inset: '#0e131b',     // wells, chart backdrops, code
-          border: '#252c38',    // hairline
-          'border-strong': '#333c4a',
+          DEFAULT: '#f2f4ed',   // app background (deepened for more card contrast)
+          card: '#fffffd',      // default card
+          elevated: '#e9eee4',  // raised card / hover
+          inset: '#f7f8f3',     // wells, chart backdrops, code
+          border: '#dce2d7',    // hairline
+          'border-strong': '#a9b5a8',
         },
         brand: {
-          green: '#3fb950',
+          green: '#11643f',
           'green-dim': '#238636',
-          red: '#f85149',
+          red: '#b32938',
           'red-dim': '#da3633',
-          blue: '#58a6ff',
-          yellow: '#d29922',
-          purple: '#a371f7',
-          cyan: '#39c5cf',
-          orange: '#e3b341',
+          gold: '#205d3e',
+          yellow: '#815808',
+          purple: '#873868',
+          peach: '#99522b',
+          orange: '#93400b',
         },
         // Semantic status ramp (state, never reused as a categorical series hue).
         status: {
-          good: '#3fb950',
-          warn: '#d29922',
-          serious: '#e3b341',
-          critical: '#f85149',
-          neutral: '#8b949e',
+          good: '#11643f',
+          warn: '#815808',
+          serious: '#93400b',
+          critical: '#b32938',
+          neutral: '#616f64',
         },
         ink: {
-          DEFAULT: '#e6edf3',   // primary text
-          muted: '#9aa5b1',     // secondary text
-          faint: '#6a7480',     // tertiary / labels
+          DEFAULT: '#172c20',   // primary text
+          muted: '#4f6056',     // secondary text
+          faint: '#657369',     // tertiary / labels
         },
       },
       fontFamily: {
@@ -42,9 +47,9 @@ export default {
         sans: ['Inter', 'ui-sans-serif', 'system-ui', '-apple-system', 'Segoe UI', 'sans-serif'],
       },
       boxShadow: {
-        card: '0 1px 2px 0 rgba(0,0,0,0.3)',
-        'card-hover': '0 4px 16px -2px rgba(0,0,0,0.5)',
-        pop: '0 8px 32px -8px rgba(0,0,0,0.6)',
+        card: '0 3px 10px #233a2407, 0 1px 2px #233a2408',
+        'card-hover': '0 4px 16px -2px rgba(26,57,37,0.12)',
+        pop: '0 8px 32px -8px rgba(26,57,37,0.18)',
       },
       borderRadius: {
         xl: '0.75rem',

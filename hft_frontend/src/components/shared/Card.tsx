@@ -13,7 +13,7 @@ export function Card({ children, className, elevated, onClick }: CardProps) {
     <div
       onClick={onClick}
       className={clsx(
-        'rounded-xl border shadow-card',
+        'rounded-2xl border shadow-card',
         elevated
           ? 'bg-surface-elevated border-surface-border-strong'
           : 'bg-surface-card border-surface-border',
@@ -38,12 +38,12 @@ export function CardHeader({ title, subtitle, action, icon }: CardHeaderProps) {
     <div className="flex items-center justify-between gap-3 px-4 py-3 border-b border-surface-border">
       <div className="flex items-center gap-2.5 min-w-0">
         {icon && (
-          <span className="flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-lg bg-surface-inset text-ink-muted">
+          <span className="flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-lg bg-surface-elevated text-brand-green">
             {icon}
           </span>
         )}
         <div className="min-w-0">
-          <h3 className="text-sm font-semibold text-ink leading-tight truncate">{title}</h3>
+          <h3 className="text-base tracking-tight font-semibold text-ink leading-tight truncate">{title}</h3>
           {subtitle && <p className="text-xs text-ink-faint mt-0.5 truncate">{subtitle}</p>}
         </div>
       </div>

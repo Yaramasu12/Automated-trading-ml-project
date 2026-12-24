@@ -426,7 +426,7 @@ export function Engine() {
                 value={runtimeState?.execution_mode ?? 'PAPER'}
                 onChange={(e) => handleModeChange(e.target.value)}
                 disabled={modeLoading}
-                className="bg-surface-elevated border border-surface-border text-xs text-ink rounded px-2 py-1 font-mono focus:outline-none focus:border-brand-blue"
+                className="bg-surface-elevated border border-surface-border text-xs text-ink rounded px-2 py-1 font-mono focus:outline-none focus:border-brand-gold"
               >
                 {EXEC_MODES.map(m => <option key={m} value={m}>{m}</option>)}
               </select>
@@ -475,7 +475,7 @@ export function Engine() {
                 <button
                   onClick={handleStartPaperFeed}
                   disabled={feedControlLoading}
-                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-brand-blue/15 border border-brand-blue/30 text-brand-blue text-xs font-medium hover:bg-brand-blue/25 transition-colors"
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-brand-gold/15 border border-brand-gold/30 text-brand-gold text-xs font-medium hover:bg-brand-gold/25 transition-colors"
                 >
                   {feedControlLoading ? <Loader2 size={12} className="animate-spin" /> : <Activity size={12} />}
                   Start Feed
@@ -549,7 +549,7 @@ export function Engine() {
             className={clsx(
               'flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium whitespace-nowrap transition-colors',
               tab === t.id
-                ? 'bg-brand-blue/15 text-brand-blue border border-brand-blue/30'
+                ? 'bg-brand-gold/15 text-brand-gold border border-brand-gold/30'
                 : 'text-ink-muted hover:text-ink hover:bg-surface-elevated',
             )}
           >
@@ -614,7 +614,7 @@ export function Engine() {
                     className={clsx(
                       'px-3 py-1 rounded text-xs font-mono border transition-colors',
                       scanInterval === s
-                        ? 'bg-brand-blue/15 border-brand-blue/30 text-brand-blue'
+                        ? 'bg-brand-gold/15 border-brand-gold/30 text-brand-gold'
                         : 'bg-surface-elevated border-surface-border text-ink-muted hover:text-ink',
                     )}
                   >
@@ -635,7 +635,7 @@ export function Engine() {
             <CardHeader title="Recent Agent Trades" subtitle={`${agentTrades.length} shown`} icon={<Bot size={14} />} />
             <Table
               columns={[
-                { key: 'symbol', label: 'Symbol', render: (v) => <span className="text-brand-blue font-semibold">{String(v)}</span> },
+                { key: 'symbol', label: 'Symbol', render: (v) => <span className="text-brand-gold font-semibold">{String(v)}</span> },
                 { key: 'side', label: 'Side', render: (v) => <span className={v === 'BUY' ? 'text-brand-green' : 'text-brand-red'}>{String(v)}</span> },
                 { key: 'quantity', label: 'Qty', align: 'right', render: (v) => finiteNumber(v)?.toLocaleString('en-IN') ?? '—' },
                 { key: 'strategy_name', label: 'Strategy', render: (_, row) => agentTradeStrategy(row as Record<string, unknown>) },
@@ -714,7 +714,7 @@ export function Engine() {
             <CardHeader title="Open Positions" subtitle={`${positions.length} positions`} />
             <Table
               columns={[
-                { key: 'symbol', label: 'Symbol', render: (v) => <span className="text-brand-blue font-semibold">{String(v)}</span> },
+                { key: 'symbol', label: 'Symbol', render: (v) => <span className="text-brand-gold font-semibold">{String(v)}</span> },
                 { key: 'side', label: 'Side', render: (v) => <span className={v === 'BUY' ? 'text-brand-green' : 'text-brand-red'}>{String(v)}</span> },
                 { key: 'quantity', label: 'Qty', align: 'right' },
                 { key: 'average_price', label: 'Avg Price', align: 'right', render: (v) => inr(Number(v), 2) },
@@ -785,7 +785,7 @@ export function Engine() {
                   }
                   return <span className="text-xs font-mono text-ink-muted">{id.slice(0, 12)}</span>
                 } },
-                { key: 'symbol', label: 'Symbol', render: (v) => v ? <span className="text-brand-blue">{String(v)}</span> : <span className="text-ink-faint">—</span> },
+                { key: 'symbol', label: 'Symbol', render: (v) => v ? <span className="text-brand-gold">{String(v)}</span> : <span className="text-ink-faint">—</span> },
                 // OMS events carry event_type + occurred_at; there is no
                 // separate "status" field — the event type IS the status.
                 { key: 'event_type', label: 'Event', render: (v) => (
@@ -808,7 +808,7 @@ export function Engine() {
             <CardHeader title="Risk Rejections" icon={<AlertTriangle size={14} />} />
             <Table
               columns={[
-                { key: 'symbol', label: 'Symbol', render: (v) => <span className="text-brand-blue">{String(v)}</span> },
+                { key: 'symbol', label: 'Symbol', render: (v) => <span className="text-brand-gold">{String(v)}</span> },
                 { key: 'reason', label: 'Reason' },
                 { key: 'occurred_at', label: 'Time', render: (v) => <span className="text-xs text-ink-faint">{fmtDateTime(String(v))}</span> },
               ]}
@@ -905,7 +905,7 @@ export function Engine() {
                     className={clsx(
                       'px-2.5 py-1 rounded text-xs font-mono border transition-colors',
                       optionUnderlying === u
-                        ? 'bg-brand-blue/15 border-brand-blue/30 text-brand-blue'
+                        ? 'bg-brand-gold/15 border-brand-gold/30 text-brand-gold'
                         : 'bg-surface-elevated border-surface-border text-ink-muted hover:text-ink',
                     )}
                   >
@@ -918,7 +918,7 @@ export function Engine() {
                     <select
                       value={selectedExpiry}
                       onChange={(e) => setSelectedExpiry(e.target.value)}
-                      className="bg-surface-elevated border border-surface-border text-xs text-ink rounded px-2 py-1 font-mono focus:outline-none focus:border-brand-blue"
+                      className="bg-surface-elevated border border-surface-border text-xs text-ink rounded px-2 py-1 font-mono focus:outline-none focus:border-brand-gold"
                     >
                       {optionExpiries.map(e => <option key={e} value={e}>{e}</option>)}
                     </select>
@@ -977,7 +977,7 @@ export function Engine() {
                       step={step}
                       value={greeksForm[key as keyof typeof greeksForm]}
                       onChange={(e) => setGreeksForm(f => ({ ...f, [key]: Number(e.target.value) }))}
-                      className="w-full bg-surface-elevated border border-surface-border text-xs text-ink rounded px-2 py-1.5 font-mono focus:outline-none focus:border-brand-blue"
+                      className="w-full bg-surface-elevated border border-surface-border text-xs text-ink rounded px-2 py-1.5 font-mono focus:outline-none focus:border-brand-gold"
                     />
                   </div>
                 ))}
@@ -986,7 +986,7 @@ export function Engine() {
                   <select
                     value={greeksForm.type}
                     onChange={(e) => setGreeksForm(f => ({ ...f, type: e.target.value }))}
-                    className="w-full bg-surface-elevated border border-surface-border text-xs text-ink rounded px-2 py-1.5 font-mono focus:outline-none focus:border-brand-blue"
+                    className="w-full bg-surface-elevated border border-surface-border text-xs text-ink rounded px-2 py-1.5 font-mono focus:outline-none focus:border-brand-gold"
                   >
                     <option value="CE">CE</option>
                     <option value="PE">PE</option>
@@ -996,7 +996,7 @@ export function Engine() {
               <button
                 onClick={handleCalcGreeks}
                 disabled={greeksLoading}
-                className="flex items-center gap-1.5 px-4 py-2 rounded-md bg-brand-blue/15 border border-brand-blue/30 text-brand-blue text-xs font-medium hover:bg-brand-blue/25 transition-colors"
+                className="flex items-center gap-1.5 px-4 py-2 rounded-md bg-brand-gold/15 border border-brand-gold/30 text-brand-gold text-xs font-medium hover:bg-brand-gold/25 transition-colors"
               >
                 {greeksLoading ? <Loader2 size={12} className="animate-spin" /> : <TrendingUp size={12} />}
                 Calculate Greeks
@@ -1006,7 +1006,7 @@ export function Engine() {
                   {['delta', 'gamma', 'theta', 'vega'].map((g) => (
                     <div key={g} className="bg-surface-elevated rounded p-2">
                       <div className="text-[10px] text-ink-faint uppercase tracking-wider">{g}</div>
-                      <div className="text-sm font-bold font-mono text-brand-cyan mt-1">
+                      <div className="text-sm font-bold font-mono text-brand-peach mt-1">
                         {typeof greeksResult[g] === 'number' ? Number(greeksResult[g]).toFixed(4) : '—'}
                       </div>
                     </div>

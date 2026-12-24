@@ -216,7 +216,7 @@ export function Account() {
                 value={feedSymbols}
                 onChange={(e) => setFeedSymbols(e.target.value)}
                 placeholder="Blank = all cash/index instruments"
-                className="w-full bg-surface-inset border border-surface-border rounded-lg px-3 py-2 text-sm text-ink font-mono placeholder:text-ink-faint focus:outline-none focus:border-brand-blue focus:ring-1 focus:ring-brand-blue/40"
+                className="w-full bg-surface-inset border border-surface-border rounded-lg px-3 py-2 text-sm text-ink font-mono placeholder:text-ink-faint focus:outline-none focus:border-brand-gold focus:ring-1 focus:ring-brand-gold/40"
               />
             </div>
             <button
@@ -273,9 +273,9 @@ export function Account() {
           <CardBody>
             <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
               {[
-                { label: 'Total Trades', value: dbSummary.total_trades, accent: 'text-brand-blue' },
+                { label: 'Total Trades', value: dbSummary.total_trades, accent: 'text-brand-gold' },
                 { label: 'Live Trades', value: dbSummary.live_trades, accent: 'text-brand-green' },
-                { label: 'Portfolio Snapshots', value: dbSummary.portfolio_snapshots, accent: 'text-brand-cyan' },
+                { label: 'Portfolio Snapshots', value: dbSummary.portfolio_snapshots, accent: 'text-brand-peach' },
                 { label: 'Risk Blocks', value: dbSummary.risk_blocks, accent: 'text-brand-red' },
               ].map(({ label, value, accent }) => (
                 <div key={label} className="bg-surface-inset border border-surface-border rounded-lg p-3.5 text-center">

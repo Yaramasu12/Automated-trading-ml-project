@@ -39,7 +39,7 @@ export function ShortVolPanel() {
       <CardHeader
         title="Short-Vol (VRP) Condor"
         subtitle="Sells the volatility risk premium as a defined-risk iron condor"
-        icon={<Activity className="w-4 h-4 text-brand-blue" />}
+        icon={<Activity className="w-4 h-4 text-brand-gold" />}
         action={
           <button
             onClick={() => load(underlying)}
@@ -59,7 +59,7 @@ export function ShortVolPanel() {
               className={
                 'px-2 py-0.5 rounded text-xs border ' +
                 (u === underlying
-                  ? 'bg-brand-blue/20 border-brand-blue text-brand-blue'
+                  ? 'bg-brand-gold/20 border-brand-gold text-brand-gold'
                   : 'border-surface-border text-ink-muted hover:text-ink')
               }
             >

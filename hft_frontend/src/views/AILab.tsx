@@ -31,7 +31,7 @@ const TABS = [
 ]
 
 const TOOLTIP_STYLE = {
-  backgroundColor: '#161b22', border: '1px solid #30363d', borderRadius: 6, fontSize: 12, color: '#e6edf3',
+  backgroundColor: '#fffffd', border: '1px solid #dce2d7', borderRadius: 6, fontSize: 12, color: '#172c20',
 }
 
 export function AILab() {
@@ -174,7 +174,7 @@ export function AILab() {
     },
     {
       id: 'neural', phase: 'Phase 3', label: 'Neural Lab',
-      icon: <Zap size={14} className="text-brand-blue" />,
+      icon: <Zap size={14} className="text-brand-gold" />,
       enabled: neuralStatus?.enabled,
       live: true,
       detail: `Forecaster: ${neuralStatus?.models?.forecaster ?? '—'}`,
@@ -359,7 +359,7 @@ export function AILab() {
             <CardHeader title="Recent Decision Traces" subtitle={`Last ${recentTraces.length} traces`} icon={<Database size={14} />} />
             <Table
               columns={[
-                { key: 'trace_id', label: 'Trace ID', render: (v) => <span className="text-xs font-mono text-brand-blue">{String(v).slice(0, 16)}</span> },
+                { key: 'trace_id', label: 'Trace ID', render: (v) => <span className="text-xs font-mono text-brand-gold">{String(v).slice(0, 16)}</span> },
                 { key: 'execution_mode', label: 'Mode' },
                 { key: 'symbol_universe', label: 'Symbols', render: (v) => (
                   <span className="text-xs text-ink-muted">{(v as string[])?.join(', ') ?? '—'}</span>
@@ -523,7 +523,7 @@ export function AILab() {
       {tab === 'neural' && (
         <div className="space-y-4">
           <Card>
-            <CardHeader title="Neural Lab Status" icon={<Zap size={14} className="text-brand-blue" />} />
+            <CardHeader title="Neural Lab Status" icon={<Zap size={14} className="text-brand-gold" />} />
             <CardBody>
               <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
                 {neuralStatus?.models ? Object.entries(neuralStatus.models).map(([k, v]) => (
@@ -546,12 +546,12 @@ export function AILab() {
                   value={neuralSymbols}
                   onChange={(e) => setNeuralSymbols(e.target.value)}
                   placeholder="Symbols"
-                  className="flex-1 bg-surface-elevated border border-surface-border text-xs text-ink rounded px-2 py-1.5 font-mono focus:outline-none focus:border-brand-blue"
+                  className="flex-1 bg-surface-elevated border border-surface-border text-xs text-ink rounded px-2 py-1.5 font-mono focus:outline-none focus:border-brand-gold"
                 />
                 <button
                   onClick={handleNeuralPreview}
                   disabled={neuralLoading}
-                  className="flex items-center gap-2 px-4 py-2 rounded-md bg-brand-blue/15 border border-brand-blue/30 text-brand-blue text-xs font-medium hover:bg-brand-blue/25 disabled:opacity-50 transition-colors"
+                  className="flex items-center gap-2 px-4 py-2 rounded-md bg-brand-gold/15 border border-brand-gold/30 text-brand-gold text-xs font-medium hover:bg-brand-gold/25 disabled:opacity-50 transition-colors"
                 >
                   {neuralLoading ? <Loader2 size={12} className="animate-spin" /> : <Zap size={12} />}
                   Run Prediction
@@ -575,7 +575,7 @@ export function AILab() {
                       <RadialBarChart
                         cx="50%" cy="50%"
                         innerRadius="60%" outerRadius="90%"
-                        data={[{ name: 'Uncertainty', value: latestNeuralBundle.overall_uncertainty * 100, fill: '#58a6ff' }]}
+                        data={[{ name: 'Uncertainty', value: latestNeuralBundle.overall_uncertainty * 100, fill: '#186843' }]}
                         startAngle={180} endAngle={0}
                       >
                         <RadialBar dataKey="value" cornerRadius={4} />
@@ -585,7 +585,7 @@ export function AILab() {
                   </div>
                   <Table<ForecastPrediction>
                     columns={[
-                      { key: 'symbol', label: 'Symbol', render: (v) => <span className="text-brand-blue">{String(v)}</span> },
+                      { key: 'symbol', label: 'Symbol', render: (v) => <span className="text-brand-gold">{String(v)}</span> },
                       { key: 'direction_probability', label: 'Direction', align: 'right', render: (v) => (
                         <span className={clsx('font-mono font-bold', Number(v) > 0.6 ? 'text-brand-green' : Number(v) < 0.4 ? 'text-brand-red' : 'text-brand-yellow')}>
                           {(Number(v) * 100).toFixed(1)}%
@@ -622,7 +622,7 @@ export function AILab() {
               <Database size={14} className="text-brand-purple" />
               <span className="text-sm font-medium text-ink">pgvector Learning State</span>
               {orchStats && (
-                <span className="text-[10px] px-2 py-0.5 rounded-full bg-green-500/10 border border-green-500/30 text-green-400 font-mono">
+                <span className="text-[10px] px-2 py-0.5 rounded-full bg-green-500/10 border border-green-500/30 text-brand-green font-mono">
                   pgvector LIVE
                 </span>
               )}
@@ -741,13 +741,13 @@ export function AILab() {
                     { key: 'underlying', label: 'Underlying' },
                     { key: 'rolling_win_rate', label: 'Rolling Win %', render: (v) =>
                       v != null ? (
-                        <span className={`font-mono ${Number(v) >= 0.5 ? 'text-brand-green' : 'text-red-400'}`}>
+                        <span className={`font-mono ${Number(v) >= 0.5 ? 'text-brand-green' : 'text-brand-red'}`}>
                           {(Number(v) * 100).toFixed(1)}%
                         </span>
                       ) : <span className="text-ink-faint">—</span>
                     },
                     { key: 'consecutive_losses', label: 'Consec. Losses', render: (v) =>
-                      <span className={`font-mono ${Number(v) >= 3 ? 'text-red-400' : 'text-ink-muted'}`}>{String(v)}</span>
+                      <span className={`font-mono ${Number(v) >= 3 ? 'text-brand-red' : 'text-ink-muted'}`}>{String(v)}</span>
                     },
                   ]}
                   rows={Object.entries(orchPG.per_underlying as Record<string, Record<string, unknown>>).map(([k, v]) => ({
@@ -762,12 +762,12 @@ export function AILab() {
                 <div className="flex flex-wrap gap-4 text-xs border-t border-surface-border pt-3">
                   <div><span className="text-ink-faint">Underlying: </span><span className="font-mono text-ink">{String(orchPG.underlying)}</span></div>
                   <div><span className="text-ink-faint">Rolling win rate: </span>
-                    <span className={`font-mono ${orchPG.rolling_win_rate != null && Number(orchPG.rolling_win_rate) >= 0.5 ? 'text-brand-green' : 'text-red-400'}`}>
+                    <span className={`font-mono ${orchPG.rolling_win_rate != null && Number(orchPG.rolling_win_rate) >= 0.5 ? 'text-brand-green' : 'text-brand-red'}`}>
                       {orchPG.rolling_win_rate != null ? `${(Number(orchPG.rolling_win_rate) * 100).toFixed(1)}%` : '—'}
                     </span>
                   </div>
                   <div><span className="text-ink-faint">Consecutive losses: </span>
-                    <span className={`font-mono ${Number(orchPG.consecutive_losses ?? 0) >= 3 ? 'text-red-400' : 'text-ink-muted'}`}>
+                    <span className={`font-mono ${Number(orchPG.consecutive_losses ?? 0) >= 3 ? 'text-brand-red' : 'text-ink-muted'}`}>
                       {String(orchPG.consecutive_losses ?? 0)}
                     </span>
                   </div>
@@ -803,7 +803,7 @@ export function AILab() {
                     )},
                     { key: 'accuracy', label: 'Accuracy', render: (v) =>
                       v != null ? (
-                        <span className={`font-mono text-xs ${Number(v) >= 0.5 ? 'text-brand-green' : 'text-red-400'}`}>
+                        <span className={`font-mono text-xs ${Number(v) >= 0.5 ? 'text-brand-green' : 'text-brand-red'}`}>
                           {(Number(v) * 100).toFixed(1)}%
                         </span>
                       ) : <span className="text-ink-faint">—</span>
@@ -844,7 +844,7 @@ export function AILab() {
           <Card>
             <CardHeader
               title="Recent Reflections (from DB — survive restarts)"
-              icon={<Database size={14} className="text-brand-blue" />}
+              icon={<Database size={14} className="text-brand-gold" />}
             />
             <CardBody>
               {orchDBReflections.length > 0 ? (
@@ -856,7 +856,7 @@ export function AILab() {
                       <Tag label={v ? 'WIN' : 'LOSS'} color={v ? 'green' : 'red'} />
                     )},
                     { key: 'pnl_pct', label: 'P&L %', render: (v) => (
-                      <span className={`font-mono ${Number(v) >= 0 ? 'text-brand-green' : 'text-red-400'}`}>
+                      <span className={`font-mono ${Number(v) >= 0 ? 'text-brand-green' : 'text-brand-red'}`}>
                         {(Number(v) * 100).toFixed(2)}%
                       </span>
                     )},
@@ -880,7 +880,7 @@ export function AILab() {
                       <Tag label={v ? 'WIN' : 'LOSS'} color={v ? 'green' : 'red'} />
                     )},
                     { key: 'pnl_pct', label: 'P&L %', render: (v) => (
-                      <span className={`font-mono ${Number(v) >= 0 ? 'text-brand-green' : 'text-red-400'}`}>
+                      <span className={`font-mono ${Number(v) >= 0 ? 'text-brand-green' : 'text-brand-red'}`}>
                         {(Number(v) * 100).toFixed(2)}%
                       </span>
                     )},
@@ -908,7 +908,7 @@ export function AILab() {
       {tab === 'marl' && (
         <div className="space-y-4">
           <Card>
-            <CardHeader title="MARL Advisory Preview" icon={<GitMerge size={14} className="text-brand-blue" />} />
+            <CardHeader title="MARL Advisory Preview" icon={<GitMerge size={14} className="text-brand-gold" />} />
             <CardBody className="space-y-3">
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 {[
@@ -922,7 +922,7 @@ export function AILab() {
                       type="number"
                       value={marlForm[key as keyof typeof marlForm]}
                       onChange={(e) => setMarlForm(f => ({ ...f, [key]: Number(e.target.value) }))}
-                      className="w-full bg-surface-elevated border border-surface-border text-xs text-ink rounded px-2 py-1.5 font-mono focus:outline-none focus:border-brand-blue"
+                      className="w-full bg-surface-elevated border border-surface-border text-xs text-ink rounded px-2 py-1.5 font-mono focus:outline-none focus:border-brand-gold"
                     />
                   </div>
                 ))}
@@ -937,7 +937,7 @@ export function AILab() {
                   finally { setMarlLoading(false) }
                 }}
                 disabled={marlLoading}
-                className="flex items-center gap-2 px-4 py-2 rounded-md bg-brand-blue/15 border border-brand-blue/30 text-brand-blue text-xs font-medium hover:bg-brand-blue/25 disabled:opacity-50 transition-colors"
+                className="flex items-center gap-2 px-4 py-2 rounded-md bg-brand-gold/15 border border-brand-gold/30 text-brand-gold text-xs font-medium hover:bg-brand-gold/25 disabled:opacity-50 transition-colors"
               >
                 {marlLoading ? <Loader2 size={12} className="animate-spin" /> : <GitMerge size={12} />}
                 Run Advisory Preview

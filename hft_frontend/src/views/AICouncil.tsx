@@ -259,7 +259,7 @@ export function AICouncil() {
           <CardHeader title="Strategy Proposals" subtitle={`${proposalRows.length} typed proposals`} />
           <Table<StrategyProposal>
             columns={[
-              { key: 'symbol', label: 'Symbol', render: (v) => <span className="text-brand-blue font-semibold">{String(v)}</span> },
+              { key: 'symbol', label: 'Symbol', render: (v) => <span className="text-brand-gold font-semibold">{String(v)}</span> },
               { key: 'side', label: 'Side', render: (v) => <Tag label={String(v)} color={String(v) === 'BUY' ? 'green' : 'red'} /> },
               { key: 'edge_estimate', label: 'Edge', align: 'right', render: (v) => pct(Number(v) * 100, 2) },
               { key: 'risk_estimate', label: 'Risk', align: 'right', render: (v) => pct(Number(v) * 100, 2) },

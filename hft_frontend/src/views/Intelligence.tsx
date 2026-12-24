@@ -225,7 +225,7 @@ export function Intelligence() {
                   className={clsx(
                     'px-2.5 py-1 rounded text-xs font-mono border transition-colors',
                     regimeSymbol === s
-                      ? 'bg-brand-blue/15 border-brand-blue/30 text-brand-blue'
+                      ? 'bg-brand-gold/15 border-brand-gold/30 text-brand-gold'
                       : 'bg-surface-elevated border-surface-border text-ink-muted hover:text-ink',
                   )}
                 >
@@ -235,7 +235,7 @@ export function Intelligence() {
               <button
                 onClick={runRegime}
                 disabled={regimeLoading}
-                className="flex items-center gap-2 px-4 py-2 rounded-md bg-brand-blue/15 border border-brand-blue/30 text-brand-blue text-xs font-medium hover:bg-brand-blue/25 disabled:opacity-50 transition-colors"
+                className="flex items-center gap-2 px-4 py-2 rounded-md bg-brand-gold/15 border border-brand-gold/30 text-brand-gold text-xs font-medium hover:bg-brand-gold/25 disabled:opacity-50 transition-colors"
               >
                 {regimeLoading ? <Loader2 size={12} className="animate-spin" /> : <Brain size={12} />}
                 Detect Regime
@@ -266,7 +266,7 @@ export function Intelligence() {
                                 'h-full rounded-full transition-all',
                                 regime.toLowerCase().includes('bull') ? 'bg-brand-green'
                                 : regime.toLowerCase().includes('bear') ? 'bg-brand-red'
-                                : 'bg-brand-blue',
+                                : 'bg-brand-gold',
                               )}
                               style={{ width: `${prob * 100}%` }}
                             />

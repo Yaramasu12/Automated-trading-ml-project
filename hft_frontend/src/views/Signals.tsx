@@ -84,7 +84,7 @@ export function Signals() {
   const candidateColumns = [
     {
       key: 'instrument', label: 'Instrument',
-      render: (_: unknown, r: Candidate) => <span className="text-brand-blue font-mono">{r.instrument.symbol}</span>,
+      render: (_: unknown, r: Candidate) => <span className="text-brand-gold font-mono">{r.instrument.symbol}</span>,
     },
     {
       key: 'strategy_name', label: 'Strategy',
@@ -147,7 +147,7 @@ export function Signals() {
                   className={clsx(
                     'px-2.5 py-1 rounded text-xs font-mono border transition-colors',
                     selectedUnderlyings.includes(u)
-                      ? 'bg-brand-blue/15 border-brand-blue/30 text-brand-blue'
+                      ? 'bg-brand-gold/15 border-brand-gold/30 text-brand-gold'
                       : 'bg-surface-elevated border-surface-border text-ink-muted hover:text-ink',
                   )}
                 >
@@ -168,7 +168,7 @@ export function Signals() {
                   className={clsx(
                     'px-3 py-1 rounded text-xs font-mono border transition-colors',
                     days === d
-                      ? 'bg-brand-cyan/15 border-brand-cyan/30 text-brand-cyan'
+                      ? 'bg-brand-peach/15 border-brand-peach/30 text-brand-peach'
                       : 'bg-surface-elevated border-surface-border text-ink-muted hover:text-ink',
                   )}
                 >

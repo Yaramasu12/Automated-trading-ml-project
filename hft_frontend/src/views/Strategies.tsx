@@ -139,7 +139,7 @@ export function Strategies() {
                   className={clsx(
                     'px-2.5 py-1 rounded text-xs font-mono border transition-colors',
                     selectedUnderlyings.includes(u)
-                      ? 'bg-brand-blue/15 border-brand-blue/30 text-brand-blue'
+                      ? 'bg-brand-gold/15 border-brand-gold/30 text-brand-gold'
                       : 'bg-surface-elevated border-surface-border text-ink-muted hover:text-ink',
                   )}
                 >
@@ -160,7 +160,7 @@ export function Strategies() {
                   className={clsx(
                     'px-3 py-1 rounded text-xs font-mono border transition-colors',
                     days === d
-                      ? 'bg-brand-cyan/15 border-brand-cyan/30 text-brand-cyan'
+                      ? 'bg-brand-peach/15 border-brand-peach/30 text-brand-peach'
                       : 'bg-surface-elevated border-surface-border text-ink-muted hover:text-ink',
                   )}
                 >
@@ -197,7 +197,7 @@ export function Strategies() {
               onClick={() => setWalkForward(v => !v)}
               className={clsx(
                 'w-10 h-5 rounded-full border transition-all relative',
-                walkForward ? 'bg-brand-blue border-brand-blue' : 'bg-surface-elevated border-surface-border',
+                walkForward ? 'bg-brand-gold border-brand-gold' : 'bg-surface-elevated border-surface-border',
               )}
             >
               <span className={clsx(
@@ -211,7 +211,7 @@ export function Strategies() {
           <button
             onClick={runEval}
             disabled={loading || selectedUnderlyings.length === 0}
-            className="flex items-center gap-2 px-4 py-2 rounded-md bg-brand-blue/15 border border-brand-blue/30 text-brand-blue text-sm font-medium hover:bg-brand-blue/25 disabled:opacity-50 transition-colors"
+            className="flex items-center gap-2 px-4 py-2 rounded-md bg-brand-gold/15 border border-brand-gold/30 text-brand-gold text-sm font-medium hover:bg-brand-gold/25 disabled:opacity-50 transition-colors"
           >
             {loading ? <Loader2 size={14} className="animate-spin" /> : <TrendingUp size={14} />}
             Evaluate Strategies

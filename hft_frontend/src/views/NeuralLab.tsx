@@ -20,11 +20,11 @@ import { pct } from '../utils'
 import type { ForecastPrediction } from '../types'
 
 const TOOLTIP_STYLE = {
-  backgroundColor: '#161b22',
-  border: '1px solid #30363d',
+  backgroundColor: '#fffffd',
+  border: '1px solid #dce2d7',
   borderRadius: 6,
   fontSize: 12,
-  color: '#e6edf3',
+  color: '#172c20',
 }
 
 export function NeuralLab() {
@@ -81,7 +81,7 @@ export function NeuralLab() {
       <PageHeader
         title="Neural Lab"
         subtitle="Forecast ensemble, volatility, tail-risk, and graph correlation previews"
-        icon={<BrainCircuit size={17} className="text-brand-blue" />}
+        icon={<BrainCircuit size={17} className="text-brand-gold" />}
         action={
           <button
             onClick={load}
@@ -101,7 +101,7 @@ export function NeuralLab() {
         <StatTile label="Forecasts" value={latest?.forecasts?.length ?? 0} accent="cyan" sub="symbols in bundle" />
       </div>
 
-      <Card className="border-brand-blue/20">
+      <Card className="border-brand-gold/20">
         <CardHeader title="Prediction Preview" subtitle="Runs in-process baseline models from the backend" icon={<Sparkles size={14} />} />
         <CardBody className="space-y-4">
           <div className="grid grid-cols-1 md:grid-cols-[1fr_auto] gap-3">
@@ -110,13 +110,13 @@ export function NeuralLab() {
               <input
                 value={symbols}
                 onChange={(e) => setSymbols(e.target.value)}
-                className="w-full bg-surface-elevated border border-surface-border text-xs text-ink rounded-md px-3 py-2 font-mono focus:outline-none focus:border-brand-blue"
+                className="w-full bg-surface-elevated border border-surface-border text-xs text-ink rounded-md px-3 py-2 font-mono focus:outline-none focus:border-brand-gold"
               />
             </label>
             <button
               onClick={runPreview}
               disabled={predicting}
-              className="self-end flex items-center justify-center gap-2 px-4 py-2 rounded-md bg-brand-blue/15 border border-brand-blue/30 text-brand-blue text-xs font-semibold hover:bg-brand-blue/25 disabled:opacity-50"
+              className="self-end flex items-center justify-center gap-2 px-4 py-2 rounded-md bg-brand-gold/15 border border-brand-gold/30 text-brand-gold text-xs font-semibold hover:bg-brand-gold/25 disabled:opacity-50"
             >
               {predicting ? <Loader2 size={12} className="animate-spin" /> : <BrainCircuit size={12} />}
               Run Prediction
@@ -128,11 +128,11 @@ export function NeuralLab() {
               <div className="h-72 min-w-0">
                 <ResponsiveContainer width="100%" height="100%">
                   <BarChart data={chartData}>
-                    <CartesianGrid stroke="#30363d" strokeDasharray="3 3" vertical={false} />
-                    <XAxis dataKey="symbol" tick={{ fill: '#8b949e', fontSize: 11 }} axisLine={false} tickLine={false} />
-                    <YAxis tick={{ fill: '#8b949e', fontSize: 11 }} axisLine={false} tickLine={false} />
+                    <CartesianGrid stroke="#dce2d7" strokeDasharray="3 3" vertical={false} />
+                    <XAxis dataKey="symbol" tick={{ fill: '#566557', fontSize: 11 }} axisLine={false} tickLine={false} />
+                    <YAxis tick={{ fill: '#566557', fontSize: 11 }} axisLine={false} tickLine={false} />
                     <Tooltip contentStyle={TOOLTIP_STYLE} formatter={(v: number, n: string) => [`${v.toFixed(2)}%`, n]} />
-                    <Bar dataKey="direction" fill="#58a6ff" radius={[4, 4, 0, 0]} name="P(up)" />
+                    <Bar dataKey="direction" fill="#186843" radius={[4, 4, 0, 0]} name="P(up)" />
                     <Bar dataKey="uncertainty" fill="#d29922" radius={[4, 4, 0, 0]} name="Uncertainty" />
                   </BarChart>
                 </ResponsiveContainer>
@@ -172,7 +172,7 @@ export function NeuralLab() {
           <CardHeader title="Forecast Bundle" subtitle={`${latest?.forecasts?.length ?? 0} rows`} />
           <Table<ForecastPrediction>
             columns={[
-              { key: 'symbol', label: 'Symbol', render: (v) => <span className="text-brand-blue font-semibold">{String(v)}</span> },
+              { key: 'symbol', label: 'Symbol', render: (v) => <span className="text-brand-gold font-semibold">{String(v)}</span> },
               { key: 'direction_probability', label: 'P(up)', align: 'right', render: (v) => <span className={clsx(Number(v) > 0.6 ? 'text-brand-green' : Number(v) < 0.4 ? 'text-brand-red' : 'text-brand-yellow')}>{pct(Number(v) * 100, 1)}</span> },
               { key: 'expected_return', label: 'Expected', align: 'right', render: (v) => <span className={clsx(Number(v) >= 0 ? 'text-brand-green' : 'text-brand-red')}>{pct(Number(v) * 100, 2)}</span> },
               { key: 'confidence', label: 'Conf', align: 'right', render: (v) => pct(Number(v) * 100, 0) },

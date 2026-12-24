@@ -35,11 +35,11 @@ export function buildBacktestPayload(args: {
 }
 
 const TOOLTIP_STYLE = {
-  backgroundColor: '#161b22',
-  border: '1px solid #30363d',
+  backgroundColor: '#fffffd',
+  border: '1px solid #dce2d7',
   borderRadius: 6,
   fontSize: 12,
-  color: '#e6edf3',
+  color: '#172c20',
 }
 
 export function Backtest() {
@@ -112,7 +112,7 @@ export function Backtest() {
                 value={capital}
                 onChange={(e) => setCapital(Number(e.target.value))}
                 step={100000}
-                className="w-full bg-surface-elevated border border-surface-border text-xs text-ink rounded px-2 py-2 font-mono focus:outline-none focus:border-brand-blue"
+                className="w-full bg-surface-elevated border border-surface-border text-xs text-ink rounded px-2 py-2 font-mono focus:outline-none focus:border-brand-gold"
               />
             </div>
             <div>
@@ -121,7 +121,7 @@ export function Backtest() {
                 type="date"
                 value={startDate}
                 onChange={(e) => setStartDate(e.target.value)}
-                className="w-full bg-surface-elevated border border-surface-border text-xs text-ink rounded px-2 py-2 font-mono focus:outline-none focus:border-brand-blue"
+                className="w-full bg-surface-elevated border border-surface-border text-xs text-ink rounded px-2 py-2 font-mono focus:outline-none focus:border-brand-gold"
               />
             </div>
             <div>
@@ -134,7 +134,7 @@ export function Backtest() {
                     className={clsx(
                       'flex-1 py-2 rounded text-xs font-mono border transition-colors',
                       days === d
-                        ? 'bg-brand-cyan/15 border-brand-cyan/30 text-brand-cyan'
+                        ? 'bg-brand-peach/15 border-brand-peach/30 text-brand-peach'
                         : 'bg-surface-elevated border-surface-border text-ink-muted hover:text-ink',
                     )}
                   >
@@ -150,7 +150,7 @@ export function Backtest() {
                 value={strategyFilter}
                 onChange={(e) => setStrategyFilter(e.target.value)}
                 placeholder="All strategies"
-                className="w-full bg-surface-elevated border border-surface-border text-xs text-ink rounded px-2 py-2 font-mono focus:outline-none focus:border-brand-blue"
+                className="w-full bg-surface-elevated border border-surface-border text-xs text-ink rounded px-2 py-2 font-mono focus:outline-none focus:border-brand-gold"
               />
             </div>
           </div>
@@ -166,7 +166,7 @@ export function Backtest() {
                   className={clsx(
                     'px-2.5 py-1 rounded text-xs font-mono border transition-colors',
                     selectedUnderlyings.includes(u)
-                      ? 'bg-brand-blue/15 border-brand-blue/30 text-brand-blue'
+                      ? 'bg-brand-gold/15 border-brand-gold/30 text-brand-gold'
                       : 'bg-surface-elevated border-surface-border text-ink-muted hover:text-ink',
                   )}
                 >
@@ -179,7 +179,7 @@ export function Backtest() {
           <button
             onClick={runBt}
             disabled={loading || selectedUnderlyings.length === 0}
-            className="flex items-center gap-2 px-4 py-2 rounded-md bg-brand-blue/15 border border-brand-blue/30 text-brand-blue text-sm font-medium hover:bg-brand-blue/25 disabled:opacity-50 transition-colors"
+            className="flex items-center gap-2 px-4 py-2 rounded-md bg-brand-gold/15 border border-brand-gold/30 text-brand-gold text-sm font-medium hover:bg-brand-gold/25 disabled:opacity-50 transition-colors"
           >
             {loading ? <Loader2 size={14} className="animate-spin" /> : <Play size={14} />}
             Run Backtest
@@ -212,7 +212,7 @@ export function Backtest() {
                   { label: 'Win Rate', value: pct(m.win_rate * 100), color: m.win_rate > 0.55 ? 'text-brand-green' : 'text-ink-muted' },
                   { label: 'Profit Factor', value: m.profit_factor.toFixed(2), color: m.profit_factor > 1.5 ? 'text-brand-green' : 'text-ink-muted' },
                   { label: 'Trade Count', value: String(m.trade_count), color: 'text-ink' },
-                  { label: 'End Equity', value: inr(m.ending_equity), color: 'text-brand-blue' },
+                  { label: 'End Equity', value: inr(m.ending_equity), color: 'text-brand-gold' },
                 ].map(({ label, value, color }) => (
                   <div key={label} className="bg-surface-elevated rounded-lg p-3">
                     <div className="text-[10px] text-ink-faint uppercase tracking-wider">{label}</div>
@@ -238,11 +238,11 @@ export function Backtest() {
                       <stop offset="95%" stopColor={m.total_pnl >= 0 ? '#3fb950' : '#f85149'} stopOpacity={0} />
                     </linearGradient>
                   </defs>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#30363d" vertical={false} />
-                  <XAxis dataKey="day" tick={{ fill: '#6e7681', fontSize: 10 }} axisLine={false} tickLine={false} />
+                  <CartesianGrid strokeDasharray="3 3" stroke="#dce2d7" vertical={false} />
+                  <XAxis dataKey="day" tick={{ fill: '#58695c', fontSize: 10 }} axisLine={false} tickLine={false} />
                   <YAxis
                     tickFormatter={(v: number) => `₹${(v / 100000).toFixed(0)}L`}
-                    tick={{ fill: '#6e7681', fontSize: 10 }}
+                    tick={{ fill: '#58695c', fontSize: 10 }}
                     axisLine={false}
                     tickLine={false}
                     width={52}

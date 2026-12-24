@@ -13,11 +13,11 @@ import { getModelCatalog, getVolatilityForecast, classifyRegime, getSentiment } 
 import { pct, num } from '../utils'
 
 const TOOLTIP_STYLE = {
-  backgroundColor: '#161b22',
-  border: '1px solid #30363d',
+  backgroundColor: '#fffffd',
+  border: '1px solid #dce2d7',
   borderRadius: 6,
   fontSize: 12,
-  color: '#e6edf3',
+  color: '#172c20',
 }
 
 const TABS = ['Catalog', 'Volatility', 'Regime', 'Sentiment']
@@ -216,21 +216,21 @@ export function Models() {
                       <AreaChart data={volChartData} margin={{ top: 4, right: 8, bottom: 0, left: 0 }}>
                         <defs>
                           <linearGradient id="volGrad" x1="0" y1="0" x2="0" y2="1">
-                            <stop offset="5%"  stopColor="#a371f7" stopOpacity={0.3} />
-                            <stop offset="95%" stopColor="#a371f7" stopOpacity={0} />
+                            <stop offset="5%"  stopColor="#963d74" stopOpacity={0.3} />
+                            <stop offset="95%" stopColor="#963d74" stopOpacity={0} />
                           </linearGradient>
                         </defs>
-                        <CartesianGrid strokeDasharray="3 3" stroke="#30363d" vertical={false} />
-                        <XAxis dataKey="label" tick={{ fill: '#6e7681', fontSize: 10 }} axisLine={false} tickLine={false} />
+                        <CartesianGrid strokeDasharray="3 3" stroke="#dce2d7" vertical={false} />
+                        <XAxis dataKey="label" tick={{ fill: '#58695c', fontSize: 10 }} axisLine={false} tickLine={false} />
                         <YAxis
                           tickFormatter={(v: number) => `${v.toFixed(1)}%`}
-                          tick={{ fill: '#6e7681', fontSize: 10 }}
+                          tick={{ fill: '#58695c', fontSize: 10 }}
                           axisLine={false}
                           tickLine={false}
                           width={40}
                         />
                         <Tooltip contentStyle={TOOLTIP_STYLE} formatter={(v: number) => [`${v.toFixed(2)}%`]} />
-                        <Area type="monotone" dataKey="value" stroke="#a371f7" strokeWidth={2} fill="url(#volGrad)" dot />
+                        <Area type="monotone" dataKey="value" stroke="#963d74" strokeWidth={2} fill="url(#volGrad)" dot />
                       </AreaChart>
                     </ResponsiveContainer>
                   </div>
@@ -251,12 +251,12 @@ export function Models() {
                 value={regimeSymbol}
                 onChange={(e) => setRegimeSymbol(e.target.value.toUpperCase())}
                 placeholder="Symbol"
-                className="bg-surface-elevated border border-surface-border text-xs text-ink rounded px-2 py-1.5 font-mono w-32 focus:outline-none focus:border-brand-blue"
+                className="bg-surface-elevated border border-surface-border text-xs text-ink rounded px-2 py-1.5 font-mono w-32 focus:outline-none focus:border-brand-gold"
               />
               <button
                 onClick={runRegime}
                 disabled={regimeLoading}
-                className="flex items-center gap-2 px-4 py-2 rounded-md bg-brand-blue/15 border border-brand-blue/30 text-brand-blue text-xs font-medium hover:bg-brand-blue/25 disabled:opacity-50 transition-colors"
+                className="flex items-center gap-2 px-4 py-2 rounded-md bg-brand-gold/15 border border-brand-gold/30 text-brand-gold text-xs font-medium hover:bg-brand-gold/25 disabled:opacity-50 transition-colors"
               >
                 {regimeLoading ? <Loader2 size={12} className="animate-spin" /> : <Brain size={12} />}
                 Classify Regime
@@ -294,7 +294,7 @@ export function Models() {
                                 'h-full rounded-full transition-all',
                                 regime.toLowerCase().includes('bull') ? 'bg-brand-green'
                                 : regime.toLowerCase().includes('bear') ? 'bg-brand-red'
-                                : 'bg-brand-blue',
+                                : 'bg-brand-gold',
                               )}
                               style={{ width: `${prob * 100}%` }}
                             />
@@ -321,7 +321,7 @@ export function Models() {
                 onChange={(e) => setSentimentText(e.target.value)}
                 rows={4}
                 placeholder="Enter news headline or article text..."
-                className="w-full bg-surface-elevated border border-surface-border text-xs text-ink rounded px-3 py-2 font-mono focus:outline-none focus:border-brand-blue resize-none"
+                className="w-full bg-surface-elevated border border-surface-border text-xs text-ink rounded px-3 py-2 font-mono focus:outline-none focus:border-brand-gold resize-none"
               />
             </div>
             <button
