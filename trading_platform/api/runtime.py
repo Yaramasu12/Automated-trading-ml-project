@@ -643,6 +643,11 @@ class TradingRuntime:
         )
         self._options_service = self._build_options_service()
         self._live_feed_service = self._build_live_feed_service()
+        # Last real price per open position, stored in position_marks so a restart
+        # outside market hours does not value positions at their entry price.
+        self._last_known_marks: dict[str, float] = {}
+        # IST date the daily-loss baseline belongs to (None until first set).
+        self._session_baseline_date: date | None = None
         # live_feed and exit_manager are both constructed once and never
         # reassigned (unlike instrument_master), so this needs no rebuild
         # hook the way _options_service/_live_feed_service do.
@@ -650,6 +655,7 @@ class TradingRuntime:
             live_feed=self.live_feed,
             exit_manager=self.exit_manager,
             theoretical_option_mark=self._theoretical_option_mark,
+            last_known_mark=self._last_known_marks.get,
         )
         self._regime_meta_service = RegimeMetaService(
             regime_classifier=self.regime_classifier,
@@ -1016,12 +1022,8 @@ class TradingRuntime:
                 "on_fill.save_trade", self.db.save_trade, trade,
                 execution_mode=exec_mode, feature_vector=_fv, exit_reason=exit_reason,
             ))
-            mark_prices: dict[str, float] = {}
-            for sym in list(self.portfolio.positions.keys()):
-                tick = self.live_feed.latest_tick(sym)
-                if tick and tick.last_price > 0:
-                    mark_prices[sym] = tick.last_price
-            snap = self.portfolio.mark_to_market(datetime.now(timezone.utc), mark_prices)
+            snap = self.portfolio.mark_to_market(datetime.now(timezone.utc), self._position_marks())
+            self._goal_governor.set_realized(self.portfolio.realized_pnl, snap.equity)
             _aio.ensure_future(self._persist_async(
                 "on_fill.save_snapshot", self.db.save_snapshot, snap, execution_mode=exec_mode,
             ))
@@ -1063,15 +1065,6 @@ class TradingRuntime:
                             "OutcomeFactory",
                             outcome_label.to_dict(),
                         )
-                        # Feed meta_label_score back to goal governor daily PnL
-                        try:
-                            equity = self.portfolio.equity
-                            self._goal_governor.record_daily_pnl(
-                                pnl=pnl_pct * entry_price,
-                                equity=equity,
-                            )
-                        except Exception as exc:
-                            note_swallowed("on_fill.goal_governor_daily_pnl", exc)
                         # Champion/challenger: update with richer label score + neural quality
                         try:
                             neural_dir_prob = ctx.get("neural_direction_probability", 0.5)
@@ -1488,6 +1481,14 @@ class TradingRuntime:
             )
             restored_positions += 1
 
+        try:
+            self._last_known_marks.update({
+                s: p for s, p in self.db.load_position_marks(execution_mode=exec_mode).items()
+                if s in self.portfolio.positions
+            })
+        except Exception as exc:
+            note_swallowed("restore_state.position_marks", exc)
+
         # ── Restore active exit plans ──────────────────────────────────────
         for plan_data in self.db.load_exit_plans(execution_mode=exec_mode):
             symbol = plan_data["symbol"]
@@ -1628,17 +1629,58 @@ class TradingRuntime:
         position when nothing better is available (e.g. pre-market, no
         feed yet), which degrades to cost-basis equity in the worst case,
         never worse than the old behavior."""
-        now = datetime.now(timezone.utc)
-        mark_prices: dict[str, float] = {}
-        for symbol, pos in self.portfolio.positions.items():
+        return self.portfolio.mark_to_market(datetime.now(timezone.utc), self._position_marks()).equity
+
+    def _position_marks(self) -> dict[str, float]:
+        """Current price of every open position, through the one shared price
+        chain. The equity curve, the daily-loss baseline and the portfolio
+        guardian all use this, so they can never disagree about what the
+        account is worth. Real prices are remembered for `_last_known_marks`."""
+        marks: dict[str, float] = {}
+        held: set[str] = set()
+        for symbol, pos in list(self.portfolio.positions.items()):
             if pos.quantity == 0:
                 continue
+            held.add(symbol)
             resolution = self.price_service.resolve(
                 symbol, instrument=getattr(pos, "instrument", None), entry_price=pos.average_price
             )
-            if resolution.price is not None:
-                mark_prices[symbol] = resolution.price
-        return self.portfolio.mark_to_market(now, mark_prices).equity
+            if resolution.price is None:
+                continue
+            marks[symbol] = resolution.price
+            if resolution.source in ("live", "model"):
+                self._last_known_marks[symbol] = resolution.price
+        for symbol in set(self._last_known_marks) - held:
+            self._last_known_marks.pop(symbol, None)
+        return marks
+
+    def _roll_session_baseline(self) -> None:
+        """Start a new daily-loss baseline when the IST date has changed.
+
+        Found 2026-12-24: only the agent's 09:00-09:15 pre-market routine did
+        this, and the agent usually slept through that window. The baseline
+        stayed at 15 December's value, so on 23 December an eight-day change
+        was judged against the ONE-day loss limit and tripped the kill switch.
+        A stale baseline also works the other way: it can hide a real loss
+        after a good week. Callers that are about to judge today's loss call
+        this first. MCX closes at 23:30 IST, so the first call after midnight
+        marks positions at the previous close."""
+        if self._session_baseline_date is None or self._session_baseline_date == now_ist().date():
+            return
+        try:
+            self._establish_session_baseline(force_fresh=False)
+            self._sync_goal_governor()
+        except Exception as exc:
+            note_swallowed("runtime.session_baseline.roll", exc)
+
+    def _sync_goal_governor(self) -> None:
+        """Give GoalGovernor the ledger's day-by-day realized P&L."""
+        try:
+            rows = self.db.daily_pnl_history(limit=252)
+            self._goal_governor.load_ledger([float(r["realized_pnl"] or 0.0) for r in rows])
+            self._goal_governor.set_realized(self.portfolio.realized_pnl, self._marked_equity_now())
+        except Exception as exc:
+            note_swallowed("runtime.goal_governor.sync", exc)
 
     def _establish_session_baseline(self, *, force_fresh: bool = False) -> None:
         """Set the daily-loss circuit breaker's session-start equity.
@@ -1674,9 +1716,11 @@ class TradingRuntime:
                 note_swallowed("runtime.session_baseline.restore", exc)
             if persisted is not None:
                 self.scheduler.set_session_start_equity(persisted)
+                self._session_baseline_date = today
                 return
         equity = self._marked_equity_now()
         self.scheduler.set_session_start_equity(equity)
+        self._session_baseline_date = today
         try:
             self.db.save_session_baseline(today, equity)
         except Exception as exc:
@@ -1745,6 +1789,7 @@ class TradingRuntime:
         # Must also run after restore_state() so self.portfolio.equity is the
         # real, persisted figure -- see the method's own comment.
         self._restore_or_seed_goal_governance_baseline()
+        self._sync_goal_governor()
 
         # EXEC-1 restart-recovery (PAPER only, self-gated): clear any stale
         # unresolved-order flags left pinning health DEGRADED from before the
@@ -3184,6 +3229,7 @@ class TradingRuntime:
         if "daily_pnl" in payload:
             gate_daily_pnl = float(payload["daily_pnl"])
         else:
+            self._roll_session_baseline()
             session_start = float(getattr(self.scheduler, "_session_start_equity", 0.0) or 0.0) if hasattr(self, "scheduler") else 0.0
             gate_daily_pnl = (snapshot.equity - session_start) if session_start > 0 else 0.0
 
@@ -3536,21 +3582,9 @@ class TradingRuntime:
         while True:
             try:
                 await _aio.sleep(interval)
-                now = datetime.now(timezone.utc)
-                marks: dict[str, float] = {}
-                for sym, pos in list(self.portfolio.positions.items()):
-                    try:
-                        tick = self.live_feed.latest_tick(sym)
-                    except Exception:
-                        tick = None
-                    if tick and getattr(tick, "last_price", 0) and tick.last_price > 0:
-                        marks[sym] = float(tick.last_price)
-                    else:
-                        m = self._theoretical_option_mark(pos.instrument, now)
-                        if m is not None and m > 0:
-                            marks[sym] = float(m)
-                snap = self.portfolio.mark_to_market(now, marks)
+                snap = self.portfolio.mark_to_market(datetime.now(timezone.utc), self._position_marks())
                 await _aio.to_thread(self.db.save_snapshot, snap, execution_mode=exec_mode)
+                await _aio.to_thread(self.db.save_position_marks, dict(self._last_known_marks), exec_mode)
             except _aio.CancelledError:
                 break
             except Exception as exc:
@@ -3768,19 +3802,10 @@ class TradingRuntime:
                 note_swallowed("periodic_portfolio_guardian", exc)
 
     def _run_portfolio_guardian_tick(self) -> None:
+        self._roll_session_baseline()
         if self.kill_switch_active:
             return  # already tripped; stays tripped until a human clears it
-        now = datetime.now(timezone.utc)
-        mark_prices: dict[str, float] = {}
-        for symbol, pos in self.portfolio.positions.items():
-            if pos.quantity == 0:
-                continue
-            resolution = self.price_service.resolve(
-                symbol, instrument=getattr(pos, "instrument", None), entry_price=pos.average_price
-            )
-            if resolution.price is not None:
-                mark_prices[symbol] = resolution.price
-        snapshot = self.portfolio.mark_to_market(now, mark_prices)
+        snapshot = self.portfolio.mark_to_market(datetime.now(timezone.utc), self._position_marks())
 
         session_start = float(getattr(self.scheduler, "_session_start_equity", 0.0) or 0.0)
         daily_pnl = (snapshot.equity - session_start) if session_start > 0 else 0.0
@@ -3794,7 +3819,8 @@ class TradingRuntime:
             )
         elif daily_loss_pct >= cp.daily_loss_limit_pct:
             breach_reason = (
-                f"daily loss limit: {daily_loss_pct:.1%} >= {cp.daily_loss_limit_pct:.1%}"
+                f"daily loss limit: {daily_loss_pct:.1%} >= {cp.daily_loss_limit_pct:.1%} "
+                f"(equity {snapshot.equity:,.0f}, start of {self._session_baseline_date}: {session_start:,.0f})"
             )
 
         if breach_reason:

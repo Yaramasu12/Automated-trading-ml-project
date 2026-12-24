@@ -13,8 +13,10 @@ chain everyone should call instead of re-deriving it:
        reused, not a second staleness concept).
     2. For options with no live tick: a theoretical Black-Scholes mark off
        the live *underlying* tick (runtime._theoretical_option_mark).
-    3. ExitManager's sticky last-known mark.
-    4. The position's entry price, as a last-resort, clearly-flagged-stale
+    3. The last real mark recorded for the position (persisted, so it
+       survives a restart while the market is closed).
+    4. ExitManager's sticky last-known mark.
+    5. The position's entry price, as a last-resort, clearly-flagged-stale
        fallback.
 
 Deliberately NOT used for historical-bar feature engineering (regime,
@@ -30,7 +32,7 @@ from typing import Any, Callable, Literal
 
 from trading_platform.logging_safety import note_swallowed
 
-PriceSource = Literal["live", "model", "sticky", "entry"]
+PriceSource = Literal["live", "model", "last_known", "sticky", "entry"]
 
 
 @dataclass(frozen=True)
@@ -47,10 +49,12 @@ class PriceResolutionService:
         live_feed: Any,
         exit_manager: Any,
         theoretical_option_mark: Callable[[Any, datetime], float | None],
+        last_known_mark: Callable[[str], float | None] | None = None,
     ) -> None:
         self.live_feed = live_feed
         self.exit_manager = exit_manager
         self._theoretical_option_mark = theoretical_option_mark
+        self._last_known_mark = last_known_mark
 
     def resolve(self, symbol: str, instrument: Any = None, entry_price: float | None = None) -> PriceResolution:
         """Best current price for `symbol`. `instrument` enables the
@@ -94,6 +98,14 @@ class PriceResolutionService:
                 model_price = None
             if model_price is not None and model_price > 0:
                 return PriceResolution(price=float(model_price), source="model", is_stale=False)
+
+        # Ahead of the exit manager's sticky mark: that one is SEEDED with the
+        # entry price when a plan is registered, so right after a restart it
+        # reports "no gain, no loss" for every position (found 2026-12-24).
+        if self._last_known_mark is not None:
+            last_known = self._last_known_mark(symbol)
+            if last_known is not None and last_known > 0:
+                return PriceResolution(price=float(last_known), source="last_known", is_stale=True)
 
         try:
             sticky = self.exit_manager.current_mark(symbol)

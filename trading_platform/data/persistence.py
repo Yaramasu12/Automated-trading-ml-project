@@ -82,6 +82,18 @@ CREATE TABLE IF NOT EXISTS session_baselines (
     recorded_at    TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+-- Last REAL price seen for each open position. After a restart with the market
+-- closed there is no tick to value a position from, and the old fallback was
+-- its entry price, which silently erased the unrealized loss from equity and
+-- therefore from the next session baseline (found 2026-12-24).
+CREATE TABLE IF NOT EXISTS position_marks (
+    symbol          TEXT        NOT NULL,
+    execution_mode  TEXT        NOT NULL,
+    price           DOUBLE PRECISION NOT NULL,
+    marked_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (symbol, execution_mode)
+);
+
 -- GoalGovernance's annual-tracking anchor (goal/governance.py). Singleton
 -- row (id always 1) so a restart RESTORES the same anchor instead of
 -- silently re-anchoring to a new "today" every time the container
@@ -368,6 +380,14 @@ CREATE TABLE IF NOT EXISTS session_baselines (
     trade_date    TEXT PRIMARY KEY,
     equity        REAL NOT NULL,
     recorded_at   TEXT NOT NULL
+);
+-- See the matching postgres table's comment above.
+CREATE TABLE IF NOT EXISTS position_marks (
+    symbol         TEXT NOT NULL,
+    execution_mode TEXT NOT NULL,
+    price          REAL NOT NULL,
+    marked_at      TEXT NOT NULL,
+    PRIMARY KEY (symbol, execution_mode)
 );
 -- See the matching postgres table's comment above.
 CREATE TABLE IF NOT EXISTS goal_governance_baseline (
@@ -1360,6 +1380,27 @@ class TradingDatabase:
             row = cur.fetchone()
             result = _row_to_dict(cur, row) if row else None
         return float(result["equity"]) if result else None
+
+    def save_position_marks(self, marks: dict[str, float], execution_mode: str) -> None:
+        """Replace the stored last-known prices with `marks` (one per open
+        position). See the position_marks table's own comment."""
+        now = datetime.now(timezone.utc).isoformat()
+        with self._cursor() as cur:
+            cur.execute(self._p("DELETE FROM position_marks WHERE execution_mode=?"), (execution_mode,))
+            for symbol, price in marks.items():
+                cur.execute(
+                    self._p("INSERT INTO position_marks (symbol, execution_mode, price, marked_at) "
+                            "VALUES (?,?,?,?)"),
+                    (symbol, execution_mode, float(price), now),
+                )
+
+    def load_position_marks(self, execution_mode: str) -> dict[str, float]:
+        with self._cursor() as cur:
+            cur.execute(
+                self._p("SELECT symbol, price FROM position_marks WHERE execution_mode=?"),
+                (execution_mode,),
+            )
+            return {r["symbol"]: float(r["price"]) for r in self._rows(cur, cur.fetchall())}
 
     def save_goal_governance_baseline(self, start_date: date, start_capital: float) -> None:
         """Persist GoalGovernance's annual-tracking anchor (singleton row,

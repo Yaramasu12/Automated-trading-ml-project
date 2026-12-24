@@ -120,6 +120,14 @@ class TestGoalGovernor(unittest.TestCase):
         state = self._gov.compute_state(equity=10_300_000.0)
         self.assertAlmostEqual(state.realized_pnl, 300_000.0)
 
+    def test_ledger_totals_become_daily_changes(self):
+        self._gov.load_ledger([100.0, 40.0, 90.0])
+        self.assertEqual(list(self._gov._daily_pnls), [100.0, -60.0, 50.0])
+        self.assertAlmostEqual(self._gov.compute_state().realized_pnl, 90.0)
+        # Loading again replaces the history instead of adding to it.
+        self._gov.load_ledger([100.0, 40.0])
+        self.assertEqual(self._gov.compute_state().days_elapsed, 2)
+
     def test_goal_pressure_does_not_raise_risk_limits(self):
         # Even with low probability, cannot raise risk
         self._gov.record_daily_pnl(-500_000.0, 9_500_000.0)

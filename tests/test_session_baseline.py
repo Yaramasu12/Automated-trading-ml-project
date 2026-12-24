@@ -122,6 +122,81 @@ class SessionBaselineTests(unittest.TestCase):
                 db.close()
 
 
+class SessionBaselineRollTests(unittest.TestCase):
+    """Found 2026-12-24: the baseline was only refreshed by the agent's 09:00
+    IST pre-market routine, which the agent usually slept through. It stayed
+    at 15 December's value for eight days and the guardian then judged an
+    eight-day change against the one-day loss limit."""
+
+    _seed_position = SessionBaselineTests._seed_position
+
+    def _runtime_with_baseline(self, day: datetime, price: float) -> TradingRuntime:
+        runtime = TradingRuntime()
+        self._seed_position(runtime, "RELIANCE", 1000, 100.0)
+        with patch("trading_platform.api.runtime.now_ist", return_value=day), \
+             patch.object(runtime.price_service, "resolve",
+                          return_value=PriceResolution(price=price, source="live", is_stale=False)):
+            runtime._establish_session_baseline(force_fresh=True)
+        return runtime
+
+    def _guardian_tick(self, runtime: TradingRuntime, day: datetime, price: float) -> None:
+        with patch("trading_platform.api.runtime.now_ist", return_value=day), \
+             patch.object(runtime.price_service, "resolve",
+                          return_value=PriceResolution(price=price, source="live", is_stale=False)):
+            runtime._run_portfolio_guardian_tick()
+
+    def test_guardian_starts_a_new_baseline_on_a_new_day(self):
+        runtime = self._runtime_with_baseline(datetime(2031, 3, 3, 9, 0), 100.0)
+        old = runtime.scheduler._session_start_equity
+        # A loss far above the daily limit, but built up over earlier days.
+        lost = old * runtime.capital_protection.daily_loss_limit_pct * 1.5
+        price = 100.0 - lost / 1000
+        self._guardian_tick(runtime, datetime(2031, 3, 4, 0, 1), price)
+        self.assertFalse(runtime.kill_switch_active)
+        self.assertAlmostEqual(runtime.scheduler._session_start_equity, old - lost, places=2)
+        self.assertIsNotNone(runtime.db.get_session_baseline(date(2031, 3, 4)))
+
+    def test_guardian_still_trips_on_a_loss_within_one_day(self):
+        runtime = self._runtime_with_baseline(datetime(2031, 3, 5, 9, 0), 100.0)
+        lost = runtime.scheduler._session_start_equity * runtime.capital_protection.daily_loss_limit_pct * 1.5
+        self._guardian_tick(runtime, datetime(2031, 3, 5, 14, 0), 100.0 - lost / 1000)
+        self.assertTrue(runtime.kill_switch_active)
+
+    def test_a_restart_with_no_ticks_values_positions_at_their_last_real_price(self):
+        runtime = TradingRuntime()
+        self._seed_position(runtime, "RELIANCE", 10, 100.0)
+        # The exit manager's sticky mark is seeded with the entry price, which
+        # is exactly what used to hide the loss after a restart.
+        with patch.object(runtime.exit_manager, "current_mark", return_value=100.0), \
+             patch.object(runtime.live_feed, "latest_tick", return_value=None):
+            at_entry = runtime._marked_equity_now()
+            runtime._last_known_marks["RELIANCE"] = 60.0
+            self.assertAlmostEqual(runtime._marked_equity_now(), at_entry - 400.0, places=2)
+
+    def test_position_marks_round_trip_and_drop_closed_positions(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db = TradingDatabase(Path(tmp) / "trading.db")
+            try:
+                db.save_position_marks({"A": 1.5, "B": 2.5}, "PAPER")
+                db.save_position_marks({"C": 9.0}, "LIVE")
+                db.save_position_marks({"B": 3.0}, "PAPER")
+                self.assertEqual(db.load_position_marks("PAPER"), {"B": 3.0})
+                self.assertEqual(db.load_position_marks("LIVE"), {"C": 9.0})
+            finally:
+                db.close()
+
+    def test_goal_governor_reports_the_ledger_result(self):
+        runtime = TradingRuntime()
+        runtime.portfolio.realized_pnl = -14_765.80
+        rows = [{"realized_pnl": -11_148.02}, {"realized_pnl": -9_254.93}, {"realized_pnl": -14_765.80}]
+        with patch.object(runtime.db, "daily_pnl_history", return_value=rows):
+            runtime._sync_goal_governor()
+        status = runtime.goal_governor_status()
+        self.assertAlmostEqual(status["realized_pnl"], -14_765.80, places=2)
+        self.assertEqual(status["days_elapsed"], 3)
+        self.assertFalse(status["on_track"])
+
+
 class GoalGovernanceBaselineTests(unittest.TestCase):
     """2026-09-19, user-directed: GoalGovernance's Jan-1 default anchor meant
     a year-to-date loss alone triggered its AT_RISK 40% size cut regardless

@@ -82,6 +82,29 @@ class GoalGovernor:
         if equity > self._peak_equity:
             self._peak_equity = equity
 
+    def load_ledger(self, cumulative_realized: list[float]) -> None:
+        """Rebuild the history from the money ledger, oldest day first.
+
+        `cumulative_realized` is daily_pnl.realized_pnl, which is a running
+        total, so each day's result is the change from the day before. Until
+        2026-12-24 this class was fed one per-unit price change per fill and
+        forgot everything on restart, so it reported Rs 0 realized while the
+        ledger showed a loss.
+        """
+        self._daily_pnls.clear()
+        previous = 0.0
+        for total in cumulative_realized:
+            self._daily_pnls.append(total - previous)
+            previous = total
+        self._total_days = len(cumulative_realized)
+        self._realized_pnl = previous
+
+    def set_realized(self, realized_pnl: float, equity: float) -> None:
+        """Take today's running total from the portfolio ledger."""
+        self._realized_pnl = realized_pnl
+        if equity > self._peak_equity:
+            self._peak_equity = equity
+
     def compute_state(self, equity: float | None = None) -> GoalState:
         current_equity = equity or (self._initial_capital + self._realized_pnl)
         days_elapsed = max(1, self._total_days)
@@ -128,7 +151,9 @@ class GoalGovernor:
 
         hits = 0
         for _ in range(_MONTE_CARLO_SIMULATIONS):
-            simulated = sum(self._rng.gauss(mean, std) for _ in range(days))
+            # The sum of `days` independent normal days is itself normal, so one
+            # draw gives the same distribution as `days` draws.
+            simulated = self._rng.gauss(mean * days, std * math.sqrt(days))
             if simulated >= remaining_needed:
                 hits += 1
 

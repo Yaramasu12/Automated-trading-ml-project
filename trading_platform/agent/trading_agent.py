@@ -30,6 +30,7 @@ from trading_platform.agent.market_hours import (
     is_trading_day,
     market_status,
     now_ist,
+    seconds_to_mcx_open,
     seconds_to_next_open,
 )
 from trading_platform.data.live_feed import resolve_underlying_reference_tick
@@ -282,7 +283,10 @@ class TradingAgent:
         mcx_open = is_mcx_entry_allowed(now)
 
         if not equity_open and not mcx_open:
-            wait = seconds_to_next_open(now)
+            # Wake for 09:00 (pre-market routine and MCX open), not 09:15: aiming
+            # at the equity open slept straight through the 15-minute pre-market
+            # window on most days, so its routine rarely ran (found 2026-12-24).
+            wait = min(seconds_to_mcx_open(now), seconds_to_next_open(now))
             self._log_activity(f"Market {ms} — sleeping until next open ({wait/3600:.1f}h)")
             # Sleep inside _tick() for up to 30 minutes so the outer _run() loop
             # does not wake every scan_interval (5 min) over weekends and holidays.
