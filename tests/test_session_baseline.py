@@ -15,6 +15,7 @@ from unittest.mock import patch
 
 from trading_platform.api.price_service import PriceResolution
 from trading_platform.api.runtime import TradingRuntime
+from trading_platform.data import persistence
 from trading_platform.data.persistence import TradingDatabase
 from trading_platform.domain.enums import OrderStatus
 from trading_platform.domain.models import Order
@@ -129,6 +130,16 @@ class SessionBaselineRollTests(unittest.TestCase):
     eight-day change against the one-day loss limit."""
 
     _seed_position = SessionBaselineTests._seed_position
+
+    def setUp(self) -> None:
+        # CI runs `unittest discover`, which skips conftest.py's per-test
+        # database: a kill switch tripped by any earlier test would be
+        # restored here, and the trip below would leak into later tests.
+        tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(tmp.cleanup)
+        isolated = patch.object(persistence, "_DEFAULT_DB_PATH", Path(tmp.name) / "trading.db")
+        isolated.start()
+        self.addCleanup(isolated.stop)
 
     def _runtime_with_baseline(self, day: datetime, price: float) -> TradingRuntime:
         runtime = TradingRuntime()
