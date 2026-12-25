@@ -18,12 +18,12 @@
 
 $ErrorActionPreference = "Continue"
 $RepoRoot = Split-Path -Parent $PSScriptRoot
-$Python   = Join-Path $RepoRoot ".venv\Scripts\python.exe"
+$Python   = Join-Path $RepoRoot ".venv\Scripts\pythonw.exe"   # with run_hidden.py: no black window
 
 if (-not (Test-Path $Python)) { throw "venv not found at $Python" }
 
 $action = New-ScheduledTaskAction -Execute $Python `
-    -Argument "-m scripts.scheduled_full_sweep" `
+    -Argument "scripts\run_hidden.py -m scripts.scheduled_full_sweep" `
     -WorkingDirectory $RepoRoot
 
 $trigger = New-ScheduledTaskTrigger -Weekly -DaysOfWeek Sunday -At 20:00
